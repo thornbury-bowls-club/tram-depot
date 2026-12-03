@@ -814,6 +814,12 @@ create policy "tram_depot_photos_delete" on storage.objects for delete to authen
   using (bucket_id = 'photos'
          and ((storage.foldername(name))[1] = (select public.me())::text or (select public.is_moderator())));
 
+-- ---------------------------------------------------------------------
+-- 16. Database version (the website checks this; bump with each release)
+-- ---------------------------------------------------------------------
+insert into public.app_settings (key, value) values ('db_version', '1.1')
+on conflict (key) do update set value = excluded.value;
+
 -- =====================================================================
 -- Done. Next: run 02_first_moderator.sql, then turn on the sign-in hook.
 -- =====================================================================

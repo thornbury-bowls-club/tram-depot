@@ -130,6 +130,14 @@
       return rows && rows[0] ? toMember(rows[0]) : { email: s.user.email.toLowerCase(), active: false, missing: true };
     },
 
+    async dbVersion() {
+      try {
+        const { data, error } = await client().from('app_settings').select('value').eq('key', 'db_version').limit(1);
+        if (error) return null;
+        return data && data[0] ? data[0].value : null;
+      } catch (e) { return null; }
+    },
+
     async listings() {
       const rows = await run(client().from('listings').select(LISTING_SELECT).order('created_at', { ascending: false }).limit(1000));
       return rows.map(toListing);

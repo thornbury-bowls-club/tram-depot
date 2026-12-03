@@ -1,0 +1,20 @@
+/* The Tram Depot · version and release notes.
+   Bump VERSION for every release, add a notes entry, and set DB to the
+   database script version the site needs (supabase/01_setup.sql records its own). */
+window.DEPOT_VERSION = {
+  version: '1.1',
+  date: '2026-12-04',
+  db: '1.1',
+  notes: [
+    { version: '1.1', date: '2026-12-04', items: [
+      'Signing out now asks first. On phones, Sign out is on your My profile page.',
+      'New My profile page, where you can add a nickname. It shows on your posts as, for example, "Tiger (Jo S.)".',
+      'Edit your question until it is answered, or delete it at any time.',
+      'Sellers can edit or remove their answers. Edited questions and answers show "(edited)".',
+      'The version number now shows at the bottom of the page.'
+    ] },
+    { version: '1.0', date: '2026-11-29', items: [
+      'The Tram Depot launches at depot.thornburybowls.com.au: Marketplace, Bowlers wanted and Social, with questions and answers, photos and email alerts.'
+    ] }
+  ]
+};

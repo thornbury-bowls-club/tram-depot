@@ -55,6 +55,7 @@
     async verifyCode(email, token) { await delay(); if (token !== '123456') throw new Error("That code didn't work. Check it's from the latest email, or send a new code."); session = { email }; localStorage.setItem('mock-session', JSON.stringify(session)); },
     async signOut() { session = null; localStorage.removeItem('mock-session'); },
     async me() { if (!session) return null; const m = members.find((x) => x.email === session.email); return m ? Object.assign({}, m) : { email: session.email, active: false }; },
+    async dbVersion() { return window.__mockDbVersion !== undefined ? window.__mockDbVersion : '1.1'; },
     async listings() { await delay(); need(); return listings.filter(visibleTo).sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).map(toL); },
     async signUrls(paths) { const o = {}; paths.forEach((p) => { if (blobs[p]) o[p] = blobs[p]; }); return o; },
     async createListing(row, files) {

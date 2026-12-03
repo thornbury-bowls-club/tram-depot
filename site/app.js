@@ -6,6 +6,7 @@
   const DAY = 864e5;
   const CREST = 'assets/crest.webp', SCRIPT = 'assets/script.webp';
   const CONTACT = (window.DEPOT_CONFIG && window.DEPOT_CONFIG.contactEmail) || 'chairperson@thornburybowls.com.au';
+  const VER = window.DEPOT_VERSION || { version: '?', date: '', db: null, notes: [] };
 
   /* ---------- icons and placeholder artwork ---------- */
   const ICON = {
@@ -65,7 +66,7 @@
     q: '', sort: {}, detail: null, photoIdx: 0, form: null, errs: {}, confirm: null, extend: null,
     signStep: 'email', signEmail: '', signErr: '', busy: false, reporting: null, reported: null,
     modTab: 'reports', csv: '', csvMsg: '', csvRows: null, csvPreview: null, nm: { name: '', email: '' }, nmErr: '', ms: '', rmConfirm: null,
-    listings: [], urls: {}, members: [], reports: [], loadErr: ''
+    listings: [], urls: {}, members: [], reports: [], loadErr: '', dbVersion: undefined
   };
   try { S.sort = JSON.parse(localStorage.getItem('depot-sort') || '{}') || {}; } catch (e) { S.sort = {}; }
   try { S.signEmail = localStorage.getItem('depot-email') || ''; } catch (e) { /* private mode */ }
@@ -161,6 +162,7 @@
       if (l && (mine(l) || isMod())) { S.form = newForm(null, l); S.view = 'form'; } else { S.view = 'browse'; }
     } else if (h === 'mine') S.view = 'mine';
     else if (h === 'profile') S.view = 'profile';
+    else if (h === 'whatsnew') S.view = 'whatsnew';
     else if (h === 'mod' && isMod()) { S.view = 'mod'; try { await loadModData(); } catch (e) { fail(e); } }
     else if (h === 'new') S.view = 'choose';
     else if (h === 'post' && S.form) S.view = 'form';
@@ -182,12 +184,17 @@
       '<button class="iconbtn ' + (S.view === 'mine' ? 'on' : '') + '" data-a="nav" data-h="#mine" aria-label="My listings' + (ta ? ', ' + ta + ' questions to answer' : '') + '">' + ICON.list + '<span class="lbl">My listings</span>' + (ta ? '<span class="badge">' + ta + '</span>' : '') + '</button>' +
       '<button class="iconbtn ' + (S.view === 'profile' ? 'on' : '') + '" data-a="nav" data-h="#profile" aria-label="My profile" title="My profile">' + ICON.user + '<span class="lbl">Profile</span></button>' +
       '<button class="iconbtn" data-a="asksignout" aria-label="Sign out" title="Sign out">' + ICON.signout + '</button>' +
-      '</div></div>' + signoutBar() +
+      '</div></div>' + signoutBar() + dbBanner() +
       (S.view === 'browse' ? '<nav class="tabs" role="tablist" aria-label="Sections">' + SECTIONS.map((s) => '<button class="tab" role="tab" aria-selected="' + (S.tab === s.id) + '" data-a="nav" data-h="#' + s.id + '">' + s.name + '<span class="n">' + counts[s.id] + '</span></button>').join('') + '</nav>' : '') +
       '</div></header>';
   }
   const signoutBar = () => S.askSignout
     ? '<div class="signout-bar" role="alert"><span>Sign out of the Depot? You\'ll need a new email code to sign back in.</span><span class="erow"><button class="btn small primary" data-a="signout" id="so-yes">Sign out</button><button class="btn small" data-a="nosignout">Cancel</button></span></div>'
+    : '';
+  const fdate = (iso) => { if (!iso) return ''; const d = new Date(iso + 'T12:00:00'); return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); };
+  const versionLine = () => '<div class="wrap"><p class="ver"><button class="btn link" data-a="nav" data-h="#whatsnew">Version ' + esc(VER.version) + (VER.date ? ' · ' + fdate(VER.date) : '') + '</button></p></div>';
+  const dbBanner = () => (isMod() && S.dbVersion !== undefined && VER.db && S.dbVersion !== VER.db)
+    ? '<div class="dbwarn" role="alert"><b>Database update needed.</b> This version of the website (' + esc(VER.version) + ') needs database version ' + esc(VER.db) + ', but the database is ' + (S.dbVersion ? 'version ' + esc(S.dbVersion) : 'an older version') + '. Run the latest <code>supabase/01_setup.sql</code> in the Supabase SQL Editor. Only moderators see this.</div>'
     : '';
   const footer = () => '<div class="foot"><img src="' + SCRIPT + '" alt="Thornbury Bowls Club"></div><p class="note" style="text-align:center;margin:6px 0 0">Questions about the Depot? Email <span class="sel">' + esc(CONTACT) + '</span></p>';
 
@@ -445,6 +452,14 @@
       '</div></main>';
   }
 
+  function whatsNewView() {
+    return '<main><div class="wrap"><button class="back" data-a="home">' + ICON.back + 'Back to browsing</button>' +
+      '<div class="page-h"><div><h1>What\'s new</h1><p>Changes to the Depot, newest first.</p></div></div>' +
+      '<div class="stack" style="max-width:640px">' + (VER.notes || []).map((n) =>
+        '<section class="panel"><h2 class="sec-h" style="margin:0 0 6px">Version ' + esc(n.version) + '</h2><p class="meta" style="margin:0 0 8px">' + esc(fdate(n.date)) + '</p><ul class="notes">' + n.items.map((i) => '<li>' + esc(i) + '</li>').join('') + '</ul></section>').join('') +
+      '</div></div></main>';
+  }
+
   function signinView() {
     const step = S.signStep, busy = S.busy ? ' disabled' : '';
     return '<div class="signin"><div class="wrap"><div class="sbox">' +
@@ -458,7 +473,7 @@
           '<form class="stack" style="gap:10px" data-f="code" novalidate><label for="code" style="font-weight:700">6-digit code</label><input type="text" id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="······">' + (S.signErr ? '<span class="err" role="alert">' + esc(S.signErr) + '</span>' : '') + '<button class="btn primary"' + busy + '>' + (S.busy ? 'Signing in…' : 'Sign in') + '</button></form>' +
           '<p class="note">You\'ll stay signed in on this device.</p>' +
           '<div class="erow"><button class="btn link" data-a="changeemail">Use a different email</button><button class="btn link" data-a="resend"' + busy + '>Send a new code</button></div>') +
-      '</div><img class="scriptlogo" src="' + SCRIPT + '" alt="Thornbury Bowls Club"></div></div></div>';
+      '</div><img class="scriptlogo" src="' + SCRIPT + '" alt="Thornbury Bowls Club"><p class="ver on-navy">Version ' + esc(VER.version) + '</p></div></div></div>';
   }
 
   function notMemberView() {
@@ -477,10 +492,10 @@
     if (S.loadErr) { app.innerHTML = '<div class="signin"><div class="wrap"><div class="sbox"><div class="scard"><h1>The Depot couldn\'t load</h1><p>' + esc(S.loadErr) + '</p><button class="btn primary" data-a="reload">Try again</button></div></div></div></div>'; return; }
     if (!S.me) { app.innerHTML = signinView(); return; }
     if (!S.me.active) { app.innerHTML = notMemberView(); return; }
-    const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView, profile: profileView }[S.view] || browseView;
+    const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView, profile: profileView, whatsnew: whatsNewView }[S.view] || browseView;
     const active = document.activeElement && document.activeElement.id;
     const pos = active && document.activeElement.selectionStart;
-    app.innerHTML = header() + v();
+    app.innerHTML = header() + v() + versionLine();
     if (active && (active === 'q' || active === 'msearch')) {
       const el = document.getElementById(active);
       if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) { /* number inputs */ } }
@@ -801,7 +816,7 @@
       S.me = await db.me();
       if (S.me && S.me.active) {
         await refresh();
-        if (isMod()) { try { await loadModData(); } catch (e) { console.warn(e); } }
+        if (isMod()) { try { await loadModData(); } catch (e) { console.warn(e); } try { S.dbVersion = await db.dbVersion(); } catch (e) { S.dbVersion = null; } }
       }
       S.loadErr = '';
     } catch (e) {
