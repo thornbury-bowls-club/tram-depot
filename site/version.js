@@ -1,6 +1,7 @@
 /* The Tram Depot · version and release notes.
-   Bump VERSION for every release, add a notes entry, and set DB to the
-   database script version the site needs (supabase/01_setup.sql records its own). */
+   Numbers are major.minor.fix (see CHANGELOG.md, "How versions work"). For each release:
+   bump `version` and `date`, add a `notes` entry, and set `db` to the database script version
+   this site needs. `db` only changes when supabase/01_setup.sql changes. Tag as depot-vX.Y(.Z). */
 window.DEPOT_VERSION = {
   version: '1.1',
   date: '2026-12-04',
