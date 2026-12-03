@@ -10,7 +10,9 @@
     { id: 'm-jo', email: 'jo@example.com', name: 'Jo Sutherland', role: 'member', active: true },
     { id: 'm-gone', email: 'gone@example.com', name: 'Gone Person', role: 'member', active: false }
   ];
-  members.forEach((m) => { m.short = short(m.name); });
+  const label = (m) => m.nickname ? m.nickname + ' (' + short(m.name) + ')' : short(m.name);
+  const relabel = (m) => { m.short = label(m); listings.forEach((l) => { if (l.seller_id === m.id) l.seller_name = m.short; l.questions.forEach((q) => { if (q.asker_id === m.id) q.asker_name = m.short; }); }); };
+  members.forEach((m) => { m.nickname = m.nickname || ''; m.short = label(m); });
   const byId = (id) => members.find((m) => m.id === id);
   let listings = [], reports = [];
   const blobs = {};
@@ -21,7 +23,8 @@
       questions: [{ id: uid(), asker_id: 'm-jo', asker_name: 'Jo S.', body: 'Still got some?', answer: null, answered_at: null, hidden: false, created_at: new Date(now() - 7200e3).toISOString() }] });
   L({ seller_id: 'm-jo', section: 'bowlers', category: 'tournament', title: 'Skip wanted, Darebin Fours', description: 'Entry paid.', event_at: new Date(now() + 9 * DAY).toISOString(), expires_at: new Date(now() + 10 * DAY).toISOString(), spots: 1, position: 'Skip' });
   L({ seller_id: 'm-jo', section: 'market', category: 'furniture', title: 'Old chairs (sold)', description: 'Gone.', price_type: 'amount', price: 30, status: 'sold', sold_at: new Date(now() - DAY).toISOString(), expires_at: new Date(now() + 9 * DAY).toISOString() });
-  const rep = L({ seller_id: 'm-jo', section: 'market', category: 'other', title: 'Esky', description: 'Free esky.', price_type: 'free', expires_at: new Date(now() + 5 * DAY).toISOString() });
+  const rep = L({ seller_id: 'm-jo', section: 'market', category: 'other', title: 'Esky', description: 'Free esky.', price_type: 'free', expires_at: new Date(now() + 5 * DAY).toISOString(),
+      questions: [{ id: uid(), asker_id: 'm-alex', asker_name: 'Alex M.', body: 'Is it still free?', answer: 'Yes, pick up any time.', answered_at: null, hidden: false, created_at: new Date(now() - 5400e3).toISOString() }] });
   reports.push({ id: uid(), listing_id: rep.id, reporter_id: 'm-alex', reason: 'Already gone', created_at: new Date().toISOString(), resolved_at: null });
 
   let session = null;
@@ -32,7 +35,7 @@
   const visibleTo = (l) => { const m = me(); if (!m) return false; if (l.seller_id === m.id || m.role === 'moderator') return true; if (l.status === 'active' && new Date(l.expires_at) > now()) return true; return l.status === 'sold' && new Date(l.sold_at) > now() - 3 * DAY; };
   const toL = (r) => ({ id: r.id, sellerId: r.seller_id, sellerName: r.seller_name, section: r.section, category: r.category, type: r.type, priceType: r.price_type, price: r.price, title: r.title, desc: r.description, eventAt: r.event_at ? new Date(r.event_at) : null, spots: r.spots == null ? '' : String(r.spots), position: r.position || 'Any', where: r.location || '', status: r.status, soldAt: r.sold_at ? new Date(r.sold_at) : null, expires: new Date(r.expires_at), created: new Date(r.created_at),
     photos: r.photos.slice().sort((a, b) => a.position - b.position).map((p) => ({ id: p.id, path: p.path, thumb: p.thumb_path, position: p.position })),
-    questions: r.questions.filter((q) => !q.hidden || isMod() || r.seller_id === me().id).map((q) => ({ id: q.id, by: q.asker_id, byName: q.asker_name, text: q.body, at: new Date(q.created_at), answer: q.answer || '', answeredAt: null, hidden: q.hidden })) });
+    questions: r.questions.filter((q) => !q.hidden || isMod() || r.seller_id === me().id).map((q) => ({ id: q.id, by: q.asker_id, byName: q.asker_name, text: q.body, at: new Date(q.created_at), answer: q.answer || '', answeredAt: null, hidden: q.hidden, editedQ: !!q.body_edited, editedA: !!q.answer_edited })) });
   const delay = () => new Promise((r) => setTimeout(r, 30));
   const own = (id) => { const l = listings.find((x) => x.id === id); if (!l || !(l.seller_id === me().id || isMod())) throw new Error("That couldn't be changed. It may have been removed, or you don't have permission."); return l; };
   const applyTrigger = (l, patch) => {
@@ -71,14 +74,18 @@
     async setListing(id, patch) { await delay(); applyTrigger(own(id), patch); },
     async deleteListing(id) { await delay(); own(id); listings = listings.filter((x) => x.id !== id); },
     async ask(listingId, text) { await delay(); need(); const l = listings.find((x) => x.id === listingId); if (!l || l.seller_id === me().id || l.status !== 'active') throw new Error("You don't have permission to do that. Try signing out and in again."); l.questions.push({ id: uid(), asker_id: me().id, asker_name: me().short, body: text, answer: null, hidden: false, created_at: new Date().toISOString() }); window.__mock.emails.push('question:' + l.seller_id); },
-    async answer(qid, text) { await delay(); const l = listings.find((x) => x.questions.some((q) => q.id === qid)); if (!l || l.seller_id !== me().id) throw new Error("That couldn't be changed. It may have been removed, or you don't have permission."); l.questions.find((q) => q.id === qid).answer = text; },
+    async answer(qid, text) { await delay(); const l = listings.find((x) => x.questions.some((q) => q.id === qid)); if (!l || l.seller_id !== me().id) throw new Error("That couldn't be changed. It may have been removed, or you don't have permission."); const q = l.questions.find((x) => x.id === qid); if (q.answer && q.answer !== text) q.answer_edited = true; q.answer = text; },
+    async removeAnswer(qid) { await delay(); const l = listings.find((x) => x.questions.some((q) => q.id === qid)); if (!l || l.seller_id !== me().id) throw new Error('no'); const q = l.questions.find((x) => x.id === qid); q.answer = null; q.answer_edited = false; },
+    async editQuestion(qid, text) { await delay(); const l = listings.find((x) => x.questions.some((q) => q.id === qid)); const q = l && l.questions.find((x) => x.id === qid); if (!q || q.asker_id !== me().id) throw new Error("That couldn't be changed. It may have been removed, or you don't have permission."); if (q.answer) throw new Error("This question has been answered, so it can't be edited. You can delete it instead."); q.body = text; q.body_edited = true; },
+    async deleteQuestion(qid) { await delay(); const l = listings.find((x) => x.questions.some((q) => q.id === qid)); const q = l && l.questions.find((x) => x.id === qid); if (!q || !(q.asker_id === me().id || isMod())) throw new Error("That question couldn't be deleted. It may already be gone."); l.questions = l.questions.filter((x) => x.id !== qid); },
+    async setMyNickname(n) { await delay(); need(); const v = String(n || '').replace(/\s+/g, ' ').trim(); if (v && !/^[A-Za-zÀ-ÿ0-9' .-]{2,30}$/.test(v)) throw new Error('Nicknames can be 2 to 30 characters: letters, numbers, spaces, hyphens, full stops or apostrophes.'); const m = me(); m.nickname = v; relabel(m); return m.short; },
     async hideQuestion(qid, hidden) { await delay(); if (!isMod()) throw new Error('no'); listings.forEach((l) => l.questions.forEach((q) => { if (q.id === qid) q.hidden = hidden; })); },
     async report(listingId, reason) { await delay(); need(); reports.push({ id: uid(), listing_id: listingId, reporter_id: me().id, reason, created_at: new Date().toISOString(), resolved_at: null }); },
     async reports() { if (!isMod()) throw new Error("You don't have permission to do that."); return reports.filter((r) => !r.resolved_at).map((r) => ({ id: r.id, listingId: r.listing_id, reason: r.reason, at: new Date(r.created_at), byName: byId(r.reporter_id).name })); },
     async dismissReports(listingId) { reports.forEach((r) => { if (r.listing_id === listingId) r.resolved_at = new Date().toISOString(); }); },
     async members() { if (!isMod()) throw new Error("You don't have permission to do that."); return members.map((m) => Object.assign({}, m)); },
     async addMember(name, email) { if (!isMod()) throw new Error('no'); members.push({ id: uid(), email, name, short: short(name), role: 'member', active: true }); },
-    async updateMember(id, patch) { if (!isMod()) throw new Error('no'); const m = byId(id); if ('active' in patch) m.active = patch.active; if ('name' in patch) { m.name = patch.name; m.short = short(m.name); } },
+    async updateMember(id, patch) { if (!isMod()) throw new Error('no'); const m = byId(id); if ('active' in patch) m.active = patch.active; if ('name' in patch) m.name = patch.name; if ('nickname' in patch) m.nickname = patch.nickname || ''; relabel(m); },
     async importMembers(rows, apply) {
       if (!isMod()) throw new Error('Only a moderator can update the member list.');
       const emails = new Set(rows.map((r) => r.email));

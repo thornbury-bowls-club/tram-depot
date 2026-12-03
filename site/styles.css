@@ -246,3 +246,19 @@ tr:last-child td{border-bottom:0}
 .signin .sign{color:var(--on-navy)}
 .datebox span{display:block}
 @media (max-width:520px){.tab{font-size:14.5px;letter-spacing:.02em;padding:10px 4px 11px}.tabs{gap:2px}}
+
+/* Round 1 additions */
+.signout-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 10px;padding:10px 12px;border-radius:10px;background:var(--surface);color:var(--ink);font-weight:700}
+.qacts{display:flex;gap:4px 14px;flex-wrap:wrap}
+.qacts .btn.link{min-height:32px;padding:0}
+.edited{color:var(--muted);font-size:13px;font-weight:400}
+.btn svg{flex:none}
+@media (max-width:520px){
+  .who{gap:4px}
+  .iconbtn{min-height:36px;padding:0 8px}
+  .band .sign{font-size:20px}
+  .who .iconbtn[data-a=asksignout]{display:none}
+  .mtable td:nth-child(2){grid-column:1/-1;grid-row:2}
+  .mtable td:nth-child(5){grid-column:1/-1;grid-row:3;justify-self:start;margin-top:6px}
+}
+@media (max-width:380px){.sign-sub{display:none}.crest{width:32px}}

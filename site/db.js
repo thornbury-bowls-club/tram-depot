@@ -43,7 +43,7 @@
     'id,seller_id,seller_name,section,category,type,price_type,price,title,description,event_at,spots,position,location,' +
     'status,sold_at,expires_at,created_at,' +
     'photos(id,path,thumb_path,position),' +
-    'questions(id,asker_id,asker_name,body,answer,answered_at,hidden,created_at)';
+    'questions(id,asker_id,asker_name,body,answer,answered_at,hidden,created_at,body_edited_at,answer_edited_at)';
 
   const toListing = (r) => ({
     id: r.id,
@@ -70,12 +70,12 @@
       .map((q) => ({
         id: q.id, by: q.asker_id, byName: q.asker_name, text: q.body,
         at: new Date(q.created_at), answer: q.answer || '', answeredAt: q.answered_at ? new Date(q.answered_at) : null,
-        hidden: !!q.hidden
+        hidden: !!q.hidden, editedQ: !!q.body_edited_at, editedA: !!q.answer_edited_at
       }))
   });
 
   const toMember = (m) => ({
-    id: m.id, email: m.email, name: m.full_name, short: m.display_name, role: m.role, active: m.active
+    id: m.id, email: m.email, name: m.full_name, short: m.display_name, nickname: m.nickname || '', role: m.role, active: m.active
   });
 
   /* ---------- signed photo links (members-only bucket) ---------- */
@@ -125,7 +125,7 @@
     async me() {
       const s = await this.session();
       if (!s || !s.user || !s.user.email) return null;
-      const rows = await run(client().from('members').select('id,email,full_name,display_name,role,active')
+      const rows = await run(client().from('members').select('id,email,full_name,display_name,nickname,role,active')
         .eq('email', s.user.email.toLowerCase()).limit(1));
       return rows && rows[0] ? toMember(rows[0]) : { email: s.user.email.toLowerCase(), active: false, missing: true };
     },
@@ -157,6 +157,13 @@
 
     async ask(listingId, text) { await run(client().from('questions').insert({ listing_id: listingId, body: text })); },
     async answer(questionId, text) { await updateOne('questions', questionId, { answer: text }); },
+    async removeAnswer(questionId) { await updateOne('questions', questionId, { answer: null }); },
+    async editQuestion(questionId, text) { await updateOne('questions', questionId, { body: text }); },
+    async deleteQuestion(questionId) {
+      const rows = await run(client().from('questions').delete().eq('id', questionId).select('id'));
+      if (!rows || !rows.length) throw new Error("That question couldn't be deleted. It may already be gone.");
+    },
+    async setMyNickname(nickname) { return await run(client().rpc('set_my_nickname', { p_nickname: nickname })); },
     async hideQuestion(questionId, hidden) { await updateOne('questions', questionId, { hidden }); },
     async report(listingId, reason) { await run(client().from('reports').insert({ listing_id: listingId, reason })); },
 
@@ -170,7 +177,7 @@
       await run(client().from('reports').update({ resolved_at: new Date().toISOString() }).eq('listing_id', listingId).is('resolved_at', null));
     },
     async members() {
-      const rows = await run(client().from('members').select('id,email,full_name,display_name,role,active').order('full_name'));
+      const rows = await run(client().from('members').select('id,email,full_name,display_name,nickname,role,active').order('full_name'));
       return rows.map(toMember);
     },
     async addMember(name, email) {
@@ -180,6 +187,7 @@
       const p = {};
       if ('active' in patch) p.active = patch.active;
       if ('name' in patch) p.full_name = patch.name;
+      if ('nickname' in patch) p.nickname = patch.nickname;
       await updateOne('members', id, p);
     },
     async importMembers(rows, apply) {
