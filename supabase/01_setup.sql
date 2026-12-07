@@ -64,7 +64,7 @@ create table if not exists public.members (
   updated_at   timestamptz not null default now()
 );
 
--- Nicknames (added Dec 2026). Shown on posts as e.g. "Tiger (Jo S.)".
+-- Nicknames (added Dec 2026). Shown on posts as e.g. "Monty (Paul M.)".
 alter table public.members add column if not exists nickname text;
 do $$ begin
   alter table public.members add constraint members_nickname_check
