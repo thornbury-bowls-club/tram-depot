@@ -16,7 +16,7 @@ and on the site's "What's new" page (`site/version.js`).
 
 ## 1.1 · 4 December 2026
 - Signing out asks first. On phones, Sign out is on the My profile page.
-- New My profile page with an optional nickname, shown on posts as "Tiger (Jo S.)".
+- New My profile page with an optional nickname, shown on posts as "Monty (Paul M.)".
   Name and nickname changes update the member's existing listings and questions.
 - Askers can edit a question until it's answered and delete it any time; sellers can edit or
   remove answers. Edits show "(edited)" and don't send new alert emails.

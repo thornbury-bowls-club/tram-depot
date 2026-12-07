@@ -9,7 +9,7 @@ window.DEPOT_VERSION = {
   notes: [
     { version: '1.1', date: '2026-12-04', items: [
       'Signing out now asks first. On phones, Sign out is on your My profile page.',
-      'New My profile page, where you can add a nickname. It shows on your posts as, for example, "Tiger (Jo S.)".',
+      'New My profile page, where you can add a nickname. It shows on your posts as, for example, "Monty (Paul M.)".',
       'Edit your question until it is answered, or delete it at any time.',
       'Sellers can edit or remove their answers. Edited questions and answers show "(edited)".',
       'The version number now shows at the bottom of the page.'
