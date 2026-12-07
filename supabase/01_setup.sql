@@ -58,12 +58,36 @@ create table if not exists public.members (
   id           uuid primary key default gen_random_uuid(),
   email        text not null unique check (email = lower(btrim(email)) and email like '%_@_%.__%'),
   full_name    text not null check (length(btrim(full_name)) between 1 and 100),
-  display_name text generated always as (public.short_name(full_name)) stored,
   role         text not null default 'member' check (role in ('member', 'moderator')),
   active       boolean not null default true,
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now()
 );
+
+-- Nicknames (added Dec 2026). Shown on posts as e.g. "Tiger (Jo S.)".
+alter table public.members add column if not exists nickname text;
+do $$ begin
+  alter table public.members add constraint members_nickname_check
+    check (nickname is null or nickname ~ '^[A-Za-zÀ-ÿ0-9'' .-]{2,30}$');
+exception when duplicate_object then null; end $$;
+
+create or replace function public.display_label(full_name text, nickname text)
+returns text language sql immutable set search_path = '' as $$
+  select case when nullif(btrim(coalesce(nickname, '')), '') is null then public.short_name(full_name)
+              else btrim(nickname) || ' (' || public.short_name(full_name) || ')' end
+$$;
+
+-- The name shown on posts: worked out from name and nickname (switched over once)
+do $$
+begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'public' and table_name = 'members' and column_name = 'display_name'
+                   and generation_expression like '%display_label%') then
+    alter table public.members drop column if exists display_name;
+    alter table public.members add column display_name text
+      generated always as (public.display_label(full_name, nickname)) stored;
+  end if;
+end $$;
 
 -- Current signed-in member (null if not signed in, not a member, or removed)
 create or replace function public.me()
@@ -89,6 +113,7 @@ returns trigger language plpgsql set search_path = '' as $$
 begin
   new.email := lower(btrim(new.email));
   new.full_name := btrim(new.full_name);
+  new.nickname := nullif(regexp_replace(btrim(coalesce(new.nickname, '')), '\s+', ' ', 'g'), '');
   new.updated_at := now();
   if tg_op = 'UPDATE'
      and old.role = 'moderator' and old.active
@@ -103,6 +128,41 @@ end $$;
 drop trigger if exists members_before_write on public.members;
 create trigger members_before_write before insert or update on public.members
   for each row execute function public.members_before_write();
+
+-- When a member's shown name changes (name or nickname), update it on all their posts
+create or replace function public.members_after_update()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  if new.display_name is distinct from old.display_name then
+    update public.listings  set seller_name = new.display_name
+     where seller_id = new.id and seller_name is distinct from new.display_name;
+    update public.questions set asker_name = new.display_name
+     where asker_id = new.id and asker_name is distinct from new.display_name;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists members_after_update on public.members;
+create trigger members_after_update after update on public.members
+  for each row execute function public.members_after_update();
+
+-- A member sets or clears their own nickname (returns their new shown name)
+create or replace function public.set_my_nickname(p_nickname text)
+returns text language plpgsql security definer set search_path = '' as $$
+declare
+  mid uuid := public.me();
+  n text := nullif(regexp_replace(btrim(coalesce(p_nickname, '')), '\s+', ' ', 'g'), '');
+  shown text;
+begin
+  if mid is null then
+    raise exception 'Sign in again to change your nickname.';
+  end if;
+  if n is not null and n !~ '^[A-Za-zÀ-ÿ0-9'' .-]{2,30}$' then
+    raise exception 'Nicknames can be 2 to 30 characters: letters, numbers, spaces, hyphens, full stops or apostrophes.';
+  end if;
+  update public.members set nickname = n where id = mid returning display_name into shown;
+  return shown;
+end $$;
 
 -- ---------------------------------------------------------------------
 -- 4. Listings
@@ -254,6 +314,8 @@ create table if not exists public.questions (
   created_at  timestamptz not null default now()
 );
 create index if not exists questions_listing_idx on public.questions (listing_id);
+alter table public.questions add column if not exists body_edited_at timestamptz;
+alter table public.questions add column if not exists answer_edited_at timestamptz;
 
 create or replace function public.questions_before_write()
 returns trigger language plpgsql set search_path = '' as $$
@@ -261,6 +323,7 @@ declare
   from_api boolean := current_user in ('authenticated', 'anon');
   is_mod boolean := public.is_moderator();
   is_owner boolean;
+  is_asker boolean;
 begin
   if tg_op = 'INSERT' then
     new.asker_name := coalesce((select display_name from public.members where id = new.asker_id), 'Member');
@@ -269,17 +332,38 @@ begin
       new.answer := null;
       new.answered_at := null;
       new.hidden := false;
+      new.body_edited_at := null;
+      new.answer_edited_at := null;
     end if;
     return new;
   end if;
 
   if from_api then
     select l.seller_id = public.me() into is_owner from public.listings l where l.id = old.listing_id;
+    is_asker := old.asker_id = public.me();
     new.listing_id := old.listing_id;
     new.asker_id := old.asker_id;
     new.asker_name := old.asker_name;
-    new.body := old.body;
     new.created_at := old.created_at;
+    new.answered_at := old.answered_at;
+    new.body_edited_at := old.body_edited_at;
+    new.answer_edited_at := old.answer_edited_at;
+
+    -- The asker may edit their question until it is answered
+    if new.body is distinct from old.body then
+      if not coalesce(is_asker, false) then
+        new.body := old.body;
+      elsif old.answer is not null then
+        raise exception 'This question has been answered, so it can''t be edited. You can delete it instead.';
+      elsif old.hidden then
+        raise exception 'A moderator has hidden this question, so it can''t be edited.';
+      else
+        new.body := btrim(new.body);
+        new.body_edited_at := now();
+      end if;
+    end if;
+
+    -- Only the seller may answer, change or remove the answer
     if not coalesce(is_owner, false) then
       new.answer := old.answer;
     end if;
@@ -289,7 +373,15 @@ begin
   end if;
 
   if new.answer is distinct from old.answer then
-    new.answered_at := case when new.answer is null then null else now() end;
+    if new.answer is null then
+      new.answered_at := null;
+      new.answer_edited_at := null;
+    elsif old.answer is null then
+      new.answered_at := now();
+      new.answer_edited_at := null;
+    else
+      new.answer_edited_at := now();
+    end if;
   end if;
   return new;
 end $$;
@@ -404,11 +496,12 @@ create policy questions_insert on public.questions for insert to authenticated
 drop policy if exists questions_update on public.questions;
 create policy questions_update on public.questions for update to authenticated
   using ((select public.is_moderator())
+         or asker_id = (select public.me())
          or exists (select 1 from public.listings l where l.id = listing_id and l.seller_id = (select public.me())));
 
 drop policy if exists questions_delete on public.questions;
 create policy questions_delete on public.questions for delete to authenticated
-  using ((select public.is_moderator()));
+  using ((select public.is_moderator()) or asker_id = (select public.me()));
 
 -- Reports: any member can report a listing they can see; only moderators read them
 drop policy if exists reports_insert on public.reports;
@@ -694,6 +787,8 @@ grant execute on function public.me()            to authenticated;
 grant execute on function public.is_member()     to authenticated;
 grant execute on function public.is_moderator()  to authenticated;
 grant execute on function public.short_name(text) to authenticated;
+grant execute on function public.display_label(text, text) to authenticated;
+grant execute on function public.set_my_nickname(text) to authenticated;
 grant execute on function public.member_import(jsonb, boolean) to authenticated;
 
 grant execute on function public.hook_before_user_created(jsonb) to supabase_auth_admin;
@@ -718,6 +813,12 @@ drop policy if exists "tram_depot_photos_delete" on storage.objects;
 create policy "tram_depot_photos_delete" on storage.objects for delete to authenticated
   using (bucket_id = 'photos'
          and ((storage.foldername(name))[1] = (select public.me())::text or (select public.is_moderator())));
+
+-- ---------------------------------------------------------------------
+-- 16. Database version (the website checks this; bump with each release)
+-- ---------------------------------------------------------------------
+insert into public.app_settings (key, value) values ('db_version', '1.1')
+on conflict (key) do update set value = excluded.value;
 
 -- =====================================================================
 -- Done. Next: run 02_first_moderator.sql, then turn on the sign-in hook.

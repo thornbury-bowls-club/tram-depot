@@ -6,6 +6,7 @@
   const DAY = 864e5;
   const CREST = 'assets/crest.webp', SCRIPT = 'assets/script.webp';
   const CONTACT = (window.DEPOT_CONFIG && window.DEPOT_CONFIG.contactEmail) || 'chairperson@thornburybowls.com.au';
+  const VER = window.DEPOT_VERSION || { version: '?', date: '', db: null, notes: [] };
 
   /* ---------- icons and placeholder artwork ---------- */
   const ICON = {
@@ -20,6 +21,7 @@
     people: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1-3.5 3.5-5 6.5-5s5.5 1.5 6.5 5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5c2.3 0 4 1.3 4.6 4"/></svg>',
     glass: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10l-1 9a4 4 0 0 1-8 0z"/><path d="M12 16v5M8 21h8M7.5 8h9"/></svg>',
     chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/><path d="M12 9.5v.01M12 12.5v.01" stroke-linecap="round" stroke-width="2.6"/></svg>',
+    user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
     signout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg>'
   };
   const ART = {
@@ -64,7 +66,7 @@
     q: '', sort: {}, detail: null, photoIdx: 0, form: null, errs: {}, confirm: null, extend: null,
     signStep: 'email', signEmail: '', signErr: '', busy: false, reporting: null, reported: null,
     modTab: 'reports', csv: '', csvMsg: '', csvRows: null, csvPreview: null, nm: { name: '', email: '' }, nmErr: '', ms: '', rmConfirm: null,
-    listings: [], urls: {}, members: [], reports: [], loadErr: ''
+    listings: [], urls: {}, members: [], reports: [], loadErr: '', dbVersion: undefined
   };
   try { S.sort = JSON.parse(localStorage.getItem('depot-sort') || '{}') || {}; } catch (e) { S.sort = {}; }
   try { S.signEmail = localStorage.getItem('depot-email') || ''; } catch (e) { /* private mode */ }
@@ -85,6 +87,8 @@
   const money = (n) => Number(n).toLocaleString('en-AU', { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 });
   const priceText = (l) => l.priceType === 'free' ? 'Free' : l.priceType === 'offers' ? (l.type === 'wanted' ? 'Offers' : 'Ask / offers') : (l.type === 'wanted' ? 'Up to $' : '$') + money(l.price);
   const priceVal = (l) => l.priceType === 'free' ? 0 : l.priceType === 'offers' ? Infinity : Number(l.price);
+  const shortOf = (name) => { const p = String(name || '').trim().split(/\s+/); return p.length > 1 ? p[0] + ' ' + p[p.length - 1][0].toUpperCase() + '.' : (p[0] || 'Member'); };
+  const NICK_OK = /^[A-Za-zÀ-ÿ0-9' .-]{2,30}$/;
   const isMod = () => !!(S.me && S.me.role === 'moderator');
   const mine = (l) => !!(S.me && l.sellerId === S.me.id);
   const endOfDayIn = (days) => { const d = new Date(Date.now() + days * DAY); d.setHours(23, 59, 0, 0); return d; };
@@ -148,6 +152,7 @@
     if (!S.me || !S.me.active) return render();
     const h = location.hash.replace(/^#/, '');
     S.confirm = null; S.extend = null; S.errs = {}; S.rmConfirm = null;
+    S.askSignout = false; S.editQ = null; S.delQ = null; S.editA = null; S.nickConfirm = null; S.nickErr = '';
     if (h.startsWith('listing-')) {
       S.detail = h.slice(8); S.view = 'detail'; S.photoIdx = 0; S.reporting = null; S.reported = null;
       if (!listingById(S.detail)) { try { await refresh(); } catch (e) { fail(e); } }
@@ -156,6 +161,8 @@
       const l = listingById(h.slice(5));
       if (l && (mine(l) || isMod())) { S.form = newForm(null, l); S.view = 'form'; } else { S.view = 'browse'; }
     } else if (h === 'mine') S.view = 'mine';
+    else if (h === 'profile') S.view = 'profile';
+    else if (h === 'whatsnew') S.view = 'whatsnew';
     else if (h === 'mod' && isMod()) { S.view = 'mod'; try { await loadModData(); } catch (e) { fail(e); } }
     else if (h === 'new') S.view = 'choose';
     else if (h === 'post' && S.form) S.view = 'form';
@@ -175,11 +182,20 @@
       '<div class="who">' +
       (isMod() ? '<button class="iconbtn ' + (S.view === 'mod' ? 'on' : '') + '" data-a="nav" data-h="#mod">' + ICON.shield + '<span class="lbl">Moderate</span>' + (S.reports.length ? '<span class="badge">' + S.reports.length + '</span>' : '') + '</button>' : '') +
       '<button class="iconbtn ' + (S.view === 'mine' ? 'on' : '') + '" data-a="nav" data-h="#mine" aria-label="My listings' + (ta ? ', ' + ta + ' questions to answer' : '') + '">' + ICON.list + '<span class="lbl">My listings</span>' + (ta ? '<span class="badge">' + ta + '</span>' : '') + '</button>' +
-      '<button class="iconbtn" data-a="signout" aria-label="Sign out ' + esc(S.me.name) + '" title="Sign out">' + ICON.signout + '</button>' +
-      '</div></div>' +
+      '<button class="iconbtn ' + (S.view === 'profile' ? 'on' : '') + '" data-a="nav" data-h="#profile" aria-label="My profile" title="My profile">' + ICON.user + '<span class="lbl">Profile</span></button>' +
+      '<button class="iconbtn" data-a="asksignout" aria-label="Sign out" title="Sign out">' + ICON.signout + '</button>' +
+      '</div></div>' + signoutBar() + dbBanner() +
       (S.view === 'browse' ? '<nav class="tabs" role="tablist" aria-label="Sections">' + SECTIONS.map((s) => '<button class="tab" role="tab" aria-selected="' + (S.tab === s.id) + '" data-a="nav" data-h="#' + s.id + '">' + s.name + '<span class="n">' + counts[s.id] + '</span></button>').join('') + '</nav>' : '') +
       '</div></header>';
   }
+  const signoutBar = () => S.askSignout
+    ? '<div class="signout-bar" role="alert"><span>Sign out of the Depot? You\'ll need a new email code to sign back in.</span><span class="erow"><button class="btn small primary" data-a="signout" id="so-yes">Sign out</button><button class="btn small" data-a="nosignout">Cancel</button></span></div>'
+    : '';
+  const fdate = (iso) => { if (!iso) return ''; const d = new Date(iso + 'T12:00:00'); return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + d.getFullYear(); };
+  const versionLine = () => '<div class="wrap"><p class="ver"><button class="btn link" data-a="nav" data-h="#whatsnew">Version ' + esc(VER.version) + (VER.date ? ' · ' + fdate(VER.date) : '') + '</button></p></div>';
+  const dbBanner = () => (isMod() && S.dbVersion !== undefined && VER.db && S.dbVersion !== VER.db)
+    ? '<div class="dbwarn" role="alert"><b>Database update needed.</b> This version of the website (' + esc(VER.version) + ') needs database version ' + esc(VER.db) + ', but the database is ' + (S.dbVersion ? 'version ' + esc(S.dbVersion) : 'an older version') + '. Run the latest <code>supabase/01_setup.sql</code> in the Supabase SQL Editor. Only moderators see this.</div>'
+    : '';
   const footer = () => '<div class="foot"><img src="' + SCRIPT + '" alt="Thornbury Bowls Club"></div><p class="note" style="text-align:center;margin:6px 0 0">Questions about the Depot? Email <span class="sel">' + esc(CONTACT) + '</span></p>';
 
   function browseView() {
@@ -259,11 +275,27 @@
       '<section class="qa panel" aria-labelledby="qa-h"><h2 id="qa-h">Questions <span class="meta" style="font-family:var(--font-body);letter-spacing:0;text-transform:none">(' + shown + ')</span></h2>' +
       (qs.length ? qs.map((q) => {
         const needs = own && !q.answer && !q.hidden;
+        const asker = !!(S.me && q.by === S.me.id);
+        const canEditQ = asker && !q.answer && !q.hidden;
+        const qText = S.editQ === q.id && canEditQ
+          ? '<form class="ask" data-f="editq" data-q="' + q.id + '"><div class="row"><input type="text" id="eq-' + q.id + '" maxlength="300" value="' + esc(q.text) + '" aria-label="Edit your question"><button class="btn small primary"' + busy + '>Save</button><button type="button" class="btn small" data-a="noeditq">Cancel</button></div></form>'
+          : '<div class="qt">' + esc(q.text) + '</div>';
+        const answer = q.answer
+          ? (own && S.editA === q.id
+            ? '<form class="ask" data-f="edita" data-q="' + q.id + '"><div class="row"><input type="text" id="ea-' + q.id + '" maxlength="1000" value="' + esc(q.answer) + '" aria-label="Edit your answer"><button class="btn small primary"' + busy + '>Save</button><button type="button" class="btn small" data-a="noedita">Cancel</button></div><div><button type="button" class="btn link" data-a="rmanswer" data-id="' + q.id + '"' + busy + '>Remove answer</button></div></form>'
+            : '<div class="a"><b>' + esc(l.sellerName) + ':</b> ' + esc(q.answer) + (q.editedA ? ' <span class="edited">(edited)</span>' : '') + '</div>')
+          : own ? '<form class="ask" data-f="answer" data-l="' + l.id + '" data-q="' + q.id + '"><div class="row"><input type="text" id="ans-' + q.id + '" maxlength="1000" placeholder="Write your answer" aria-label="Answer"><button class="btn small primary"' + busy + '>Answer</button></div></form>' : '<div class="note">Waiting for an answer</div>';
+        const acts = [];
+        if (canEditQ && S.editQ !== q.id) acts.push('<button class="btn link" data-a="editq" data-id="' + q.id + '">Edit question</button>');
+        if (asker || mod) acts.push('<button class="btn link" data-a="askdelq" data-id="' + q.id + '">Delete question</button>');
+        if (own && q.answer && S.editA !== q.id) acts.push('<button class="btn link" data-a="edita" data-id="' + q.id + '">Edit answer</button>');
+        if (mod) acts.push('<button class="btn link" data-a="hideq" data-id="' + q.id + '" data-h="' + (q.hidden ? 0 : 1) + '">' + (q.hidden ? 'Show question' : 'Hide question') + '</button>');
         return '<div class="q ' + (q.hidden ? 'hidden' : '') + ' ' + (needs ? 'needs' : '') + '">' + (needs ? '<span class="flag">Needs your answer</span>' : '') +
-          '<div class="qt">' + esc(q.text) + '</div><div class="meta">' + esc(q.byName) + ' · ' + ago(q.at) + (q.hidden ? ' · hidden by moderator' : '') + '</div>' +
-          (q.answer ? '<div class="a"><b>' + esc(l.sellerName) + ':</b> ' + esc(q.answer) + '</div>' :
-            own ? '<form class="ask" data-f="answer" data-l="' + l.id + '" data-q="' + q.id + '"><div class="row"><input type="text" id="ans-' + q.id + '" maxlength="1000" placeholder="Write your answer" aria-label="Answer"><button class="btn small primary"' + busy + '>Answer</button></div></form>' : '<div class="note">Waiting for an answer</div>') +
-          (mod ? '<div><button class="btn link" data-a="hideq" data-id="' + q.id + '" data-h="' + (q.hidden ? 0 : 1) + '">' + (q.hidden ? 'Show question' : 'Hide question') + '</button></div>' : '') + '</div>';
+          qText + '<div class="meta">' + esc(q.byName) + ' · ' + ago(q.at) + (q.editedQ ? ' · (edited)' : '') + (q.hidden ? ' · hidden by moderator' : '') + '</div>' +
+          answer +
+          (acts.length ? '<div class="qacts">' + acts.join('') + '</div>' : '') +
+          (S.delQ === q.id ? '<div class="confirm" role="alert">Delete this question?' + (q.answer ? ' Its answer will be deleted too.' : '') + '<button class="btn small danger" data-a="delq" data-id="' + q.id + '"' + busy + '>Delete</button><button class="btn small" data-a="nodelq">Keep it</button></div>' : '') +
+          '</div>';
       }).join('') : '<p class="note" style="margin:8px 0 0">No questions yet.</p>') +
       (canAsk ? '<form class="ask" data-f="ask"><label for="askq" class="note">Questions and answers are visible to all members. ' + esc(l.sellerName) + ' gets an email when you ask.</label><div class="row"><input type="text" id="askq" placeholder="Is it still available?" maxlength="300"><button class="btn primary"' + busy + '>Ask</button></div>' + (S.errs.ask ? '<span class="err">' + S.errs.ask + '</span>' : '') + '</form>' : '') +
       '</section>' +
@@ -381,7 +413,9 @@
         '<div class="tablewrap"><table class="mtable"><thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Listings</th><th></th></tr></thead><tbody>' +
         rows.map((m) => S.rmConfirm === m.id
           ? '<tr><td colspan="5" style="white-space:normal"><div class="confirm">Remove ' + esc(m.name) + '? They won\'t be able to sign in. Their listings stay up until they expire.<button class="btn small danger" data-a="rmmember" data-id="' + m.id + '"' + busy + '>Remove</button><button class="btn small" data-a="normmember">Cancel</button></div></td></tr>'
-          : '<tr><td>' + esc(m.name) + '</td><td>' + esc(m.email) + '</td><td>' + (m.role === 'moderator' ? '<span class="tag warn">Moderator</span>' : !m.active ? '<span class="tag bad">Removed</span>' : '<span class="tag ok">Member</span>') + '</td><td>' + (counts[m.id] || 0) + '</td><td>' + (m.role === 'moderator' ? '' : !m.active ? '<button class="btn small" data-a="restoremember" data-id="' + m.id + '"' + busy + '>Restore</button>' : '<button class="btn small danger" data-a="askrmmember" data-id="' + m.id + '">Remove</button>') + '</td></tr>').join('') +
+          : S.nickConfirm === m.id
+          ? '<tr><td colspan="5" style="white-space:normal"><div class="confirm">Clear ' + esc(m.name) + '\'s nickname "' + esc(m.nickname) + '"? Their posts will show their usual name.<button class="btn small danger" data-a="clearmembernick" data-id="' + m.id + '"' + busy + '>Clear nickname</button><button class="btn small" data-a="nonick">Cancel</button></div></td></tr>'
+          : '<tr><td>' + esc(m.name) + (m.nickname ? '<div class="note">Nickname: ' + esc(m.nickname) + '</div>' : '') + '</td><td>' + esc(m.email) + '</td><td>' + (m.role === 'moderator' ? '<span class="tag warn">Moderator</span>' : !m.active ? '<span class="tag bad">Removed</span>' : '<span class="tag ok">Member</span>') + '</td><td>' + (counts[m.id] || 0) + '</td><td><span class="erow">' + (m.nickname ? '<button class="btn small" data-a="asknick" data-id="' + m.id + '">Clear nickname</button>' : '') + (m.role === 'moderator' ? '' : !m.active ? '<button class="btn small" data-a="restoremember" data-id="' + m.id + '"' + busy + '>Restore</button>' : '<button class="btn small danger" data-a="askrmmember" data-id="' + m.id + '">Remove</button>') + '</span></td></tr>').join('') +
         (rows.length ? '' : '<tr><td colspan="5" style="white-space:normal" class="note">No members match.</td></tr>') +
         '</tbody></table></div>' +
         '<div class="panel stack" style="gap:10px"><h2 class="sec-h">Bulk update from a CSV</h2><p class="note" style="margin:0">For the yearly membership update. Paste or upload a CSV with each member\'s name and email. Members not in the file lose access (moderators are never removed). You\'ll see a preview before anything changes.</p>' +
@@ -399,6 +433,33 @@
       body + '</div></main>';
   }
 
+  function profileView() {
+    const me = S.me, busy = S.busy ? ' disabled' : '';
+    return '<main><div class="wrap"><button class="back" data-a="home">' + ICON.back + 'Back to browsing</button>' +
+      '<div class="page-h"><div><h1>My profile</h1><p>How you appear on the Depot.</p></div></div>' +
+      '<div class="panel stack" style="max-width:640px">' +
+      '<dl class="facts"><dt>Name</dt><dd>' + esc(me.name) + '</dd><dt>Email</dt><dd style="overflow-wrap:anywhere">' + esc(me.email) + '</dd><dt>Shown as</dt><dd>' + esc(me.short) + '</dd></dl>' +
+      '<form class="stack" style="gap:10px" data-f="nickname" novalidate>' +
+      '<div class="field"><label for="f-nick">Nickname <span class="note">(optional)</span></label>' +
+      '<input type="text" id="f-nick" maxlength="30" value="' + esc(me.nickname) + '" placeholder="Tiger" autocomplete="nickname">' +
+      '<span class="hint">Shown next to your name on your listings and questions, for example "Tiger (' + esc(shortOf(me.name)) + ')". 2 to 30 letters, numbers, spaces, hyphens, full stops or apostrophes.</span>' +
+      (S.nickErr ? '<span class="err" role="alert">' + esc(S.nickErr) + '</span>' : '') + '</div>' +
+      '<div class="erow" style="gap:10px"><button class="btn go"' + busy + '>Save nickname</button>' + (me.nickname ? '<button type="button" class="btn" data-a="clearnick"' + busy + '>Remove nickname</button>' : '') + '</div>' +
+      '</form>' +
+      '<p class="note" style="margin:0">Your full name and email are only seen by the Depot\'s moderators. To change them, contact <span class="sel">' + esc(CONTACT) + '</span>.</p>' +
+      '</div>' +
+      '<div style="margin-top:16px"><button class="btn" data-a="asksignout">' + ICON.signout + 'Sign out</button></div>' +
+      '</div></main>';
+  }
+
+  function whatsNewView() {
+    return '<main><div class="wrap"><button class="back" data-a="home">' + ICON.back + 'Back to browsing</button>' +
+      '<div class="page-h"><div><h1>What\'s new</h1><p>Changes to the Depot, newest first.</p></div></div>' +
+      '<div class="stack" style="max-width:640px">' + (VER.notes || []).map((n) =>
+        '<section class="panel"><h2 class="sec-h" style="margin:0 0 6px">Version ' + esc(n.version) + '</h2><p class="meta" style="margin:0 0 8px">' + esc(fdate(n.date)) + '</p><ul class="notes">' + n.items.map((i) => '<li>' + esc(i) + '</li>').join('') + '</ul></section>').join('') +
+      '</div></div></main>';
+  }
+
   function signinView() {
     const step = S.signStep, busy = S.busy ? ' disabled' : '';
     return '<div class="signin"><div class="wrap"><div class="sbox">' +
@@ -412,7 +473,7 @@
           '<form class="stack" style="gap:10px" data-f="code" novalidate><label for="code" style="font-weight:700">6-digit code</label><input type="text" id="code" class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="······">' + (S.signErr ? '<span class="err" role="alert">' + esc(S.signErr) + '</span>' : '') + '<button class="btn primary"' + busy + '>' + (S.busy ? 'Signing in…' : 'Sign in') + '</button></form>' +
           '<p class="note">You\'ll stay signed in on this device.</p>' +
           '<div class="erow"><button class="btn link" data-a="changeemail">Use a different email</button><button class="btn link" data-a="resend"' + busy + '>Send a new code</button></div>') +
-      '</div><img class="scriptlogo" src="' + SCRIPT + '" alt="Thornbury Bowls Club"></div></div></div>';
+      '</div><img class="scriptlogo" src="' + SCRIPT + '" alt="Thornbury Bowls Club"><p class="ver on-navy">Version ' + esc(VER.version) + '</p></div></div></div>';
   }
 
   function notMemberView() {
@@ -431,10 +492,10 @@
     if (S.loadErr) { app.innerHTML = '<div class="signin"><div class="wrap"><div class="sbox"><div class="scard"><h1>The Depot couldn\'t load</h1><p>' + esc(S.loadErr) + '</p><button class="btn primary" data-a="reload">Try again</button></div></div></div></div>'; return; }
     if (!S.me) { app.innerHTML = signinView(); return; }
     if (!S.me.active) { app.innerHTML = notMemberView(); return; }
-    const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView }[S.view] || browseView;
+    const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView, profile: profileView, whatsnew: whatsNewView }[S.view] || browseView;
     const active = document.activeElement && document.activeElement.id;
     const pos = active && document.activeElement.selectionStart;
-    app.innerHTML = header() + v();
+    app.innerHTML = header() + v() + versionLine();
     if (active && (active === 'q' || active === 'msearch')) {
       const el = document.getElementById(active);
       if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) { /* number inputs */ } }
@@ -605,7 +666,21 @@
         S.busy = true; S.signErr = ''; render();
         try { await db.sendCode(S.signEmail); toast('New code sent'); } catch (err) { S.signErr = err.message; }
         S.busy = false; render(); break;
-      case 'signout': await db.signOut(); signedOut(); break;
+      case 'asksignout': S.askSignout = true; render(); window.scrollTo(0, 0); { const y = document.getElementById('so-yes'); if (y) y.focus(); } break;
+      case 'nosignout': S.askSignout = false; render(); break;
+      case 'signout': S.askSignout = false; await db.signOut(); signedOut(); break;
+      case 'editq': S.editQ = id; S.delQ = null; render(); { const el = document.getElementById('eq-' + id); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } } break;
+      case 'noeditq': S.editQ = null; render(); break;
+      case 'askdelq': S.delQ = id; S.editQ = null; render(); break;
+      case 'nodelq': S.delQ = null; render(); break;
+      case 'delq': act(async () => { await db.deleteQuestion(id); S.delQ = null; }, 'Question deleted'); break;
+      case 'edita': S.editA = id; render(); { const el = document.getElementById('ea-' + id); if (el) el.focus(); } break;
+      case 'noedita': S.editA = null; render(); break;
+      case 'rmanswer': act(async () => { await db.removeAnswer(id); S.editA = null; }, 'Answer removed'); break;
+      case 'clearnick': act(async () => { await db.setMyNickname(''); S.me = await db.me(); S.nickErr = ''; }, 'Nickname removed'); break;
+      case 'asknick': S.nickConfirm = id; render(); break;
+      case 'nonick': S.nickConfirm = null; render(); break;
+      case 'clearmembernick': act(async () => { await db.updateMember(id, { nickname: null }); S.nickConfirm = null; if (S.me && S.me.id === id) S.me = await db.me(); }, 'Nickname cleared'); break;
     }
   });
 
@@ -647,6 +722,25 @@
       await act(() => db.answer(f.dataset.q, t));
       const left = toAnswer().length;
       toast(left ? 'Answer posted. ' + left + ' still to answer.' : 'Answer posted. You\'re all caught up.');
+      return;
+    }
+    if (k === 'editq') {
+      const t = document.getElementById('eq-' + f.dataset.q).value.trim();
+      if (!t) { toast('Type your question, or delete it instead.', false, true); return; }
+      act(async () => { await db.editQuestion(f.dataset.q, t); S.editQ = null; }, 'Question updated');
+      return;
+    }
+    if (k === 'edita') {
+      const t = document.getElementById('ea-' + f.dataset.q).value.trim();
+      if (!t) { toast('Type your answer, or tap "Remove answer".', false, true); return; }
+      act(async () => { await db.answer(f.dataset.q, t); S.editA = null; }, 'Answer updated');
+      return;
+    }
+    if (k === 'nickname') {
+      const v = document.getElementById('f-nick').value.replace(/\s+/g, ' ').trim();
+      if (v && !NICK_OK.test(v)) { S.nickErr = 'Use 2 to 30 letters, numbers, spaces, hyphens, full stops or apostrophes.'; render(); return; }
+      S.nickErr = '';
+      await act(async () => { await db.setMyNickname(v); S.me = await db.me(); }, v ? 'Saved. Your posts now show "' + v + ' (' + shortOf(S.me.name) + ')".' : 'Nickname removed');
       return;
     }
     if (k === 'report') {
@@ -722,7 +816,7 @@
       S.me = await db.me();
       if (S.me && S.me.active) {
         await refresh();
-        if (isMod()) { try { await loadModData(); } catch (e) { console.warn(e); } }
+        if (isMod()) { try { await loadModData(); } catch (e) { console.warn(e); } try { S.dbVersion = await db.dbVersion(); } catch (e) { S.dbVersion = null; } }
       }
       S.loadErr = '';
     } catch (e) {
