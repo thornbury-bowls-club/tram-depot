@@ -3,10 +3,15 @@
    bump `version` and `date`, add a `notes` entry, and set `db` to the database script version
    this site needs. `db` only changes when supabase/01_setup.sql changes. Tag as depot-vX.Y(.Z). */
 window.DEPOT_VERSION = {
-  version: '1.1',
-  date: '2026-12-04',
+  version: '1.2',
+  date: '2026-12-12',
   db: '1.1',
   notes: [
+    { version: '1.2', date: '2026-12-12', items: [
+      'Photos are never cut off. You always see the whole photo, with a soft blurred background filling any space around it.',
+      'Tap the photo on a listing to see it full screen. Swipe or use the arrows to see the other photos.',
+      'Moderators can download members, listings, and questions and answers as spreadsheet files.'
+    ] },
     { version: '1.1', date: '2026-12-04', items: [
       'Signing out now asks first. On phones, Sign out is on your My profile page.',
       'New My profile page, where you can add a nickname. It shows on your posts as, for example, "Monty (Paul M.)".',

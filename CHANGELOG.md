@@ -14,6 +14,16 @@ and on the site's "What's new" page (`site/version.js`).
   website version needs, and moderators see a warning if they don't match. Each release below says
   whether the database script must be re-run.
 
+## 1.2 · 12 December 2026
+- Photos are shown whole everywhere (browse cards, listing page, My listings, posting), on a
+  blurred copy of the photo that fills the frame, so nothing is cut off. (#22)
+- Tap the listing photo for a full-screen view: swipe or arrows between photos, Esc or tap to close. (#22)
+- Moderation page: **Download a copy** of members, listings, and questions and answers as CSV files
+  that open in Excel and Google Sheets. (#28)
+- README: "What's in here" guide to the repository.
+- **Database:** no change (database version stays 1.1). No need to re-run the script.
+- Tag: `depot-v1.2`.
+
 ## 1.1 · 4 December 2026
 - Signing out asks first. On phones, Sign out is on the My profile page.
 - New My profile page with an optional nickname, shown on posts as "Monty (Paul M.)".
