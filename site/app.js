@@ -10,6 +10,8 @@
 
   /* ---------- icons and placeholder artwork ---------- */
   const ICON = {
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
     plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
@@ -95,11 +97,13 @@
   const toAnswer = () => S.listings.filter((l) => mine(l) && l.status !== 'hidden').flatMap((l) => l.questions.filter((q) => !q.answer && !q.hidden).map((q) => ({ l, q })));
   const listingById = (id) => S.listings.find((x) => x.id === id);
 
+  /* Photos are always shown whole (never trimmed), on a blurred copy of themselves that fills the frame. */
+  const fit = (u) => '<span class="fit"><img class="bg" src="' + u + '" alt="" aria-hidden="true"><img class="fg" src="' + u + '" alt="" loading="lazy"></span>';
   function img(p, l, useThumb) {
-    if (p && p.src) return '<img src="' + p.src + '" alt="">';
+    if (p && p.src) return fit(p.src);
     if (p && p.path) {
       const url = S.urls[useThumb ? p.thumb : p.path] || S.urls[p.thumb] || S.urls[p.path];
-      if (url) return '<img src="' + esc(url) + '" alt="" loading="lazy">';
+      if (url) return fit(esc(url));
     }
     const a = artFor(l || { section: 'market', category: 'other' }), c = ARTCOL[a] || ARTCOL.other;
     return '<div class="ph" style="background:' + c[0] + ';color:' + c[1] + '" role="img" aria-label="' + (p ? 'Photo loading' : 'No photo') + '">' + (ART[a] || ART.other) + '</div>';
@@ -154,7 +158,7 @@
     S.confirm = null; S.extend = null; S.errs = {}; S.rmConfirm = null;
     S.askSignout = false; S.editQ = null; S.delQ = null; S.editA = null; S.nickConfirm = null; S.nickErr = '';
     if (h.startsWith('listing-')) {
-      S.detail = h.slice(8); S.view = 'detail'; S.photoIdx = 0; S.reporting = null; S.reported = null;
+      S.detail = h.slice(8); S.view = 'detail'; S.photoIdx = 0; S.viewer = null; S.reporting = null; S.reported = null;
       if (!listingById(S.detail)) { try { await refresh(); } catch (e) { fail(e); } }
       await loadPhotoLinks();
     } else if (h.startsWith('edit-')) {
@@ -264,7 +268,7 @@
     const canAsk = !own && live(l);
     return '<main><div class="wrap"><button class="back" data-a="home">' + ICON.back + 'Back to ' + secName(l.section) + '</button>' +
       '<div class="detail">' +
-      '<div class="gallery"><div class="main">' + img(pics[pi], l, false) + '</div>' + (pics.length > 1 ? '<div class="thumbs">' + pics.map((p, i) => '<button aria-pressed="' + (i === pi) + '" data-a="photo" data-i="' + i + '" aria-label="Photo ' + (i + 1) + '">' + img(p, l, true) + '</button>').join('') + '</div>' : '') + '</div>' +
+      '<div class="gallery">' + (pics[pi] ? '<button class="main" data-a="viewer" aria-label="Open photo ' + (pi + 1) + ' full screen">' + img(pics[pi], l, false) + '<span class="zoom" aria-hidden="true">' + ICON.expand + '</span></button>' : '<div class="main">' + img(null, l, false) + '</div>') + (pics.length > 1 ? '<div class="thumbs">' + pics.map((p, i) => '<button aria-pressed="' + (i === pi) + '" data-a="photo" data-i="' + i + '" aria-label="Photo ' + (i + 1) + '">' + img(p, l, true) + '</button>').join('') + '</div>' : '') + '</div>' +
       '<div class="stack">' +
       '<div class="stack" style="gap:8px"><div class="erow">' + (l.type === 'wanted' ? '<span class="tag wanted">Wanted</span>' : '') + stat + '</div>' +
       '<h1 class="d-title">' + esc(l.title) + '</h1>' + (ev ? '' : '<div class="d-price">' + priceText(l) + '</div>') +
@@ -430,7 +434,10 @@
     return '<main><div class="wrap"><button class="back" data-a="home">' + ICON.back + 'Back to browsing</button>' +
       '<div class="page-h"><div><h1>Moderation</h1><p>Hide or remove listings and questions, and keep the member list current.</p></div></div>' +
       '<div class="mtabs seg" role="group" aria-label="Moderation views" style="display:inline-flex">' + [['reports', 'Reports (' + reportedIds.length + ')'], ['all', 'All listings'], ['members', 'Members']].map((o) => '<button aria-pressed="' + (t === o[0]) + '" data-a="modtab" data-t="' + o[0] + '">' + o[1] + '</button>').join('') + '</div>' +
-      body + '</div></main>';
+      body +
+      '<div class="panel stack export" style="gap:10px;margin-top:22px"><h2 class="sec-h">Download a copy</h2><p class="note" style="margin:0">Spreadsheet files (CSV) of everything in the Depot, for a quick backup before a big change such as the yearly member update. They hold members\' emails, so keep them private.</p>' +
+      '<div class="erow" style="gap:8px"><button class="btn small" data-a="export" data-t="members">Members</button><button class="btn small" data-a="export" data-t="listings">Listings</button><button class="btn small" data-a="export" data-t="questions">Questions and answers</button></div></div>' +
+      '</div></main>';
   }
 
   function profileView() {
@@ -486,6 +493,67 @@
     return '<div class="signin"><div class="wrap"><div class="sbox" style="justify-items:center;text-align:center"><img src="' + CREST + '" alt="" style="width:84px"><span class="sign">The Tram Depot</span><p style="color:var(--on-navy-muted);margin:0">' + esc(msg || 'Loading the depot…') + '</p></div></div></div>';
   }
 
+  function viewerHTML() {
+    const l = S.view === 'detail' && S.viewer != null && listingById(S.detail);
+    if (!l || !l.photos.length) return '';
+    const n = l.photos.length, i = Math.min(S.viewer, n - 1), p = l.photos[i];
+    const u = p.src || S.urls[p.path] || S.urls[p.thumb];
+    return '<div class="viewer" data-a="vclose" role="dialog" aria-modal="true" aria-label="Photo ' + (i + 1) + ' of ' + n + '">' +
+      (u ? '<img src="' + esc(u) + '" alt="' + esc(l.title) + ', photo ' + (i + 1) + ' of ' + n + '">' : '') +
+      '<button class="vbtn vclose" data-a="vclose" aria-label="Close">' + ICON.close + '</button>' +
+      (n > 1 ? '<button class="vbtn vprev" data-a="vstep" data-d="-1" aria-label="Previous photo">' + ICON.back + '</button><button class="vbtn vnext" data-a="vstep" data-d="1" aria-label="Next photo">' + ICON.back + '</button><span class="vcount">' + (i + 1) + ' / ' + n + '</span>' : '') +
+      '</div>';
+  }
+  function viewerStep(d) {
+    const l = listingById(S.detail); if (!l || S.viewer == null) return;
+    const n = l.photos.length; S.viewer = (S.viewer + d + n) % n; S.photoIdx = S.viewer; render();
+  }
+  function closeViewer() {
+    if (S.viewer == null) return;
+    S.viewer = null; render();
+    const m = document.querySelector('.gallery .main'); if (m && m.focus) m.focus();
+  }
+  document.addEventListener('keydown', (e) => {
+    if (S.viewer == null) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeViewer(); }
+    else if (e.key === 'ArrowRight') viewerStep(1);
+    else if (e.key === 'ArrowLeft') viewerStep(-1);
+    else if (e.key === 'Tab') { const bs = Array.from(document.querySelectorAll('.viewer button')); if (!bs.length) return; const i = bs.indexOf(document.activeElement); e.preventDefault(); bs[(i + (e.shiftKey ? -1 : 1) + bs.length) % bs.length].focus(); }
+  });
+  let swipeX = null;
+  document.addEventListener('touchstart', (e) => { swipeX = S.viewer != null && e.target.closest('.viewer') ? e.touches[0].clientX : null; }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    if (swipeX == null) return;
+    const dx = e.changedTouches[0].clientX - swipeX; swipeX = null;
+    if (Math.abs(dx) > 50) viewerStep(dx < 0 ? 1 : -1);
+  }, { passive: true });
+
+  /* Moderator export: CSV files that open cleanly in Excel and Google Sheets (UTF-8 with BOM, CRLF). */
+  const cell = (v) => { const s = v == null ? '' : String(v); return /[",\r\n]/.test(s) || /^[=+\-@]/.test(s) ? '"' + (/^[=+\-@]/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"' : s; };
+  const stamp = (d) => d ? d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') : '';
+  function exportCsv(kind) {
+    let head, rows;
+    if (kind === 'members') {
+      const counts = {}; S.listings.forEach((x) => { counts[x.sellerId] = (counts[x.sellerId] || 0) + 1; });
+      head = ['Name', 'Nickname', 'Shown as', 'Email', 'Role', 'Status', 'Listings'];
+      rows = S.members.map((m) => [m.name, m.nickname, m.short, m.email, m.role === 'moderator' ? 'Moderator' : 'Member', m.active ? 'Active' : 'Removed', counts[m.id] || 0]);
+    } else if (kind === 'listings') {
+      head = ['Title', 'Section', 'Category', 'Type', 'Price', 'Status', 'Posted by', 'Posted', 'Expires', 'Sold or found', 'Event date', 'Where', 'Description', 'Photos', 'Questions'];
+      rows = S.listings.slice().sort((a, b) => b.created - a.created).map((x) => [x.title, secName(x.section), catName(x.category), x.section === 'market' ? (x.type === 'wanted' ? 'Wanted' : 'For sale') : '', x.section === 'market' ? priceText(x) : '', x.status === 'active' && isExpired(x) ? 'expired' : x.status, x.sellerName, stamp(x.created), stamp(x.expires), stamp(x.soldAt), stamp(x.eventAt), x.where, x.desc, x.photos.length, x.questions.length]);
+    } else {
+      head = ['Listing', 'Asked by', 'Question', 'Asked', 'Answer', 'Answered', 'Hidden by moderator'];
+      rows = [];
+      S.listings.forEach((x) => x.questions.forEach((q) => rows.push([x.title, q.byName, q.text, stamp(q.at), q.answer, stamp(q.answeredAt), q.hidden ? 'Yes' : ''])));
+    }
+    const csv = '\ufeff' + [head].concat(rows).map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = 'tram-depot-' + kind + '-' + stamp(new Date()).slice(0, 10) + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('Downloaded ' + rows.length + ' ' + kind);
+  }
+
   function render() {
     const app = document.getElementById('app');
     if (S.booting) { app.innerHTML = loadingView(); return; }
@@ -495,7 +563,8 @@
     const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView, profile: profileView, whatsnew: whatsNewView }[S.view] || browseView;
     const active = document.activeElement && document.activeElement.id;
     const pos = active && document.activeElement.selectionStart;
-    app.innerHTML = header() + v() + versionLine();
+    app.innerHTML = header() + v() + versionLine() + viewerHTML();
+    document.body.classList.toggle('noscroll', S.viewer != null && S.view === 'detail');
     if (active && (active === 'q' || active === 'msearch')) {
       const el = document.getElementById(active);
       if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) { /* number inputs */ } }
@@ -621,6 +690,10 @@
       case 'cat': S.filters[S.tab].cat = b.dataset.c; render(); break;
       case 'open': nav('#listing-' + id); break;
       case 'photo': S.photoIdx = Number(b.dataset.i); render(); break;
+      case 'viewer': S.viewer = S.photoIdx; render(); { const c = document.querySelector('.viewer .vclose'); if (c) c.focus(); } break;
+      case 'vstep': viewerStep(Number(b.dataset.d)); break;
+      case 'vclose': closeViewer(); break;
+      case 'export': exportCsv(b.dataset.t); break;
       case 'pick': S.form = newForm(b.dataset.s); nav('#post'); break;
       case 'backdetail': S.form ? nav('#listing-' + S.form.id) : nav('#mine'); break;
       case 'rmphoto': { readForm(); const p = S.form.photos.splice(Number(b.dataset.i), 1)[0]; if (p && p.id) S.form.removed.push(p.id); if (p && p.src) URL.revokeObjectURL(p.src); render(); break; }

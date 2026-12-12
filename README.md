@@ -3,6 +3,19 @@
 Thornbury Bowls Club Marketplace: a members-only site for buying, selling, giving away,
 finding bowlers and sharing social events.
 
+## What's in here
+
+| Folder | What it is |
+| --- | --- |
+| `site/` | The Tram Depot website (depot.thornburybowls.com.au). `version.js` holds the version number and "What's new" notes. |
+| `guest/` | The Guest Register website (guests.thornburybowls.com.au), a separate app sharing the same database. |
+| `supabase/` | Database scripts, run by hand in the Supabase SQL Editor. `01_setup.sql` is safe to re-run. |
+| `test/` | Automated browser tests that run the site against a pretend database (`db-mock.js`). |
+| `email/` | The launch email and its images. |
+| `poster/` | The Guest Register QR poster. |
+| `.github/workflows/` | The twice-weekly keep-awake job. |
+| `CHANGELOG.md` | What changed in each release, and how version numbers work. |
+
 ## How it fits together
 
 | Part | Where | Notes |
