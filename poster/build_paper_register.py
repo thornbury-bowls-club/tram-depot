@@ -20,8 +20,7 @@ def data_uri(path: pathlib.Path, mime: str) -> str:
 
 def sheet_html() -> str:
     f = lambda name: (ASSETS / "fonts" / name).as_uri()
-    comb = '<div class="comb">' + "<span></span>" * 10 + "</div>"   # one box per digit of the 10-digit member number
-    rows = "".join("<tr>" + "<td></td>" * 4 + f'<td class="no">{comb}</td>' + "<td></td>" * 2 + "</tr>" for _ in range(ROWS))
+    rows = "".join("<tr>" + "<td></td>" * 7 + "</tr>" for _ in range(ROWS))
     return f"""<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><title>Guest register</title>
 <style>
 @font-face{{font-family:Barlow;font-weight:700;src:url({f('BarlowCondensed-Bold.woff')})}}
@@ -44,10 +43,6 @@ table{{width:100%;border-collapse:collapse;table-layout:fixed;flex:1}}
 th{{font-size:8.5pt;text-transform:uppercase;letter-spacing:.05em;text-align:left;padding:1.6mm 2mm;border:.35mm solid #000;border-bottom-width:.7mm;line-height:1.2;vertical-align:bottom}}
 th small{{display:block;text-transform:none;letter-spacing:0;font-size:7.5pt;font-weight:400}}
 td{{border:.3mm solid #000;height:9.4mm;padding:0}}
-td.no{{padding:1.2mm 1.5mm}}
-.comb{{display:flex;height:100%}}
-.comb span{{flex:1;border-left:.2mm solid #888;border-bottom:.2mm solid #888}}
-.comb span:last-child{{border-right:.2mm solid #888}}
 .c1{{width:17mm}} .c2{{width:44mm}} .c3{{width:64mm}} .c4{{width:42mm}} .c5{{width:46mm}} .c6{{width:36mm}} .c7{{width:14mm}}
 footer{{display:flex;justify-content:space-between;gap:8mm;margin-top:2.5mm;font-size:7.5pt;line-height:1.35}}
 footer p{{max-width:215mm}}
@@ -59,7 +54,7 @@ footer p{{max-width:215mm}}
 </header>
 <div class="rules">
   <div><b>Guests:</b> sign in on every visit, one line per guest. Give your email or home address. You must stay with your host member while at the club.</div>
-  <div><b>Host member:</b> add your name and member number, and sign to confirm the guest is with you today.</div>
+  <div><b>Host member:</b> add your name and member number (on the back of your member card), and sign to confirm the guest is with you today.</div>
   <div><b>Bar staff:</b> check the member number against the members register, then tick. Guests without a member can't be served.</div>
 </div>
 <table>
@@ -68,7 +63,7 @@ footer p{{max-width:215mm}}
     <th class="c2">Guest name</th>
     <th class="c3">Guest email <small>or home address (street, suburb, postcode)</small></th>
     <th class="c4">Host member name</th>
-    <th class="c5">Member number <small>10 digits</small></th>
+    <th class="c5">Member number <small>10 digits, on the back of the member card</small></th>
     <th class="c6">Member's signature <small>guest is with me today</small></th>
     <th class="c7">Staff ✓</th>
   </tr></thead>
