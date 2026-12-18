@@ -124,9 +124,11 @@
       return { error: 'Couldn\u2019t find a member number column and a name column. The file\u2019s columns are: ' + rows[0].join(', ') +
         '. Rename them to \u201cMember number\u201d and \u201cName\u201d (or \u201cFirst name\u201d and \u201cLast name\u201d) and try again.' };
     }
-    var todayS = today(), out = [], skipped = 0, seen = {}, dupes = [];
+    var todayS = today(), out = [], skipped = 0, padded = 0, seen = {}, dupes = [];
     rows.slice(1).forEach(function (r) {
       var no = (r[cNo] || '').replace(/[\s#]/g, '').toUpperCase();
+      var wasShort = /^\d{1,9}$/.test(no);
+      if (wasShort) no = ('0000000000' + no).slice(-10);   // spreadsheets drop leading zeros
       var name = cName >= 0 ? (r[cName] || '') : ((r[cFirst] || '') + ' ' + (r[cLast] || ''));
       name = name.replace(/\s+/g, ' ').trim();
       if (!/^[A-Z0-9-]{1,20}$/.test(no) || !name) { skipped++; return; }
@@ -135,11 +137,12 @@
       var cur = true;
       if (cStatus >= 0) cur = /^(y|yes|true|1|current|active|financial|paid|renewed)$/i.test((r[cStatus] || '').trim());
       else if (cExpiry >= 0) { var d = parseDate(r[cExpiry]); cur = !d || d >= todayS; }
+      if (wasShort) padded++;
       out.push({ member_no: no, full_name: name.slice(0, 100), is_current: cur });
     });
     if (!out.length) return { error: 'No rows had both a member number and a name.' };
     return {
-      rows: out, skipped: skipped, dupes: dupes,
+      rows: out, skipped: skipped, dupes: dupes, padded: padded,
       cols: 'Number: \u201c' + rows[0][cNo] + '\u201d. Name: ' + (cName >= 0 ? '\u201c' + rows[0][cName] + '\u201d' : '\u201c' + rows[0][cFirst] + '\u201d + \u201c' + rows[0][cLast] + '\u201d') +
         '. Current: ' + (cStatus >= 0 ? '\u201c' + rows[0][cStatus] + '\u201d' : cExpiry >= 0 ? 'from \u201c' + rows[0][cExpiry] + '\u201d (not yet passed)' : 'everyone in the file') + '.'
     };
@@ -155,6 +158,7 @@
     if (U && U.rows) {
       var cur = U.rows.filter(function (r) { return r.is_current; }).length;
       html += '<div class="panel stack"><p><b>' + U.rows.length + ' members found, ' + cur + ' current.</b> ' + esc(U.cols) + '</p>' +
+        (U.padded ? '<p class="hint">' + U.padded + ' number' + (U.padded === 1 ? ' was' : 's were') + ' shorter than 10 digits, so leading zeros were added (spreadsheets often drop them). Check the preview.</p>' : '') +
         (U.skipped ? '<p class="hint">' + U.skipped + ' row' + (U.skipped === 1 ? '' : 's') + ' skipped (no number or name).</p>' : '') +
         (U.dupes.length ? '<p class="hint">Duplicate numbers ignored after the first: ' + esc(U.dupes.slice(0, 10).join(', ')) + (U.dupes.length > 10 ? '\u2026' : '') + '</p>' : '') +
         '<div class="tablewrap"><table><thead><tr><th>Number</th><th>Name</th><th>Current</th></tr></thead><tbody>' +

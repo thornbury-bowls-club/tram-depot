@@ -20,7 +20,8 @@ def data_uri(path: pathlib.Path, mime: str) -> str:
 
 def sheet_html() -> str:
     f = lambda name: (ASSETS / "fonts" / name).as_uri()
-    rows = "".join("<tr>" + "<td></td>" * 7 + "</tr>" for _ in range(ROWS))
+    comb = '<div class="comb">' + "<span></span>" * 10 + "</div>"   # one box per digit of the 10-digit member number
+    rows = "".join("<tr>" + "<td></td>" * 4 + f'<td class="no">{comb}</td>' + "<td></td>" * 2 + "</tr>" for _ in range(ROWS))
     return f"""<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><title>Guest register</title>
 <style>
 @font-face{{font-family:Barlow;font-weight:700;src:url({f('BarlowCondensed-Bold.woff')})}}
@@ -29,27 +30,32 @@ def sheet_html() -> str:
 @page{{size:A4 landscape;margin:0}}
 *{{box-sizing:border-box;margin:0}}
 html,body{{width:297mm;height:210mm;overflow:hidden}}
-body{{font-family:Atkinson,sans-serif;color:#16203a;padding:9mm 10mm 7mm;display:flex;flex-direction:column;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-header{{display:flex;align-items:center;gap:5mm;background:#0f1f47;color:#fff;border-radius:3mm;padding:3mm 5mm;border-bottom:1.6mm solid #ef7d1a}}
-.crest{{width:15mm}}
+/* Black and white only, so it photocopies cleanly */
+body{{font-family:Atkinson,sans-serif;color:#000;background:#fff;padding:9mm 10mm 7mm;display:flex;flex-direction:column}}
+header{{display:flex;align-items:center;gap:5mm;border:.6mm solid #000;border-radius:2mm;padding:2.5mm 5mm}}
+.crest{{width:14mm;filter:grayscale(1) contrast(1.2)}}
 h1{{font-family:Barlow;font-size:28pt;letter-spacing:.05em;text-transform:uppercase;line-height:1}}
-.sub{{font-size:10pt;color:#c4cde3;margin-top:1mm}}
-.page{{margin-left:auto;font-size:10pt;color:#c4cde3;text-align:right;line-height:1.6}}
-.page b{{color:#fff}}
+.sub{{font-size:10pt;margin-top:1mm}}
+.fill{{margin-left:auto;display:grid;grid-template-columns:auto 44mm;gap:2mm 3mm;align-items:end;font-size:10pt}}
+.fill span{{border-bottom:.35mm solid #000;height:6.5mm}}
 .rules{{display:flex;gap:6mm;margin:3mm 0 2.5mm;font-size:9.5pt;line-height:1.35}}
-.rules div{{flex:1;border-left:1.2mm solid #ef7d1a;padding-left:2.5mm}}
+.rules div{{flex:1;border-left:1mm solid #000;padding-left:2.5mm}}
 table{{width:100%;border-collapse:collapse;table-layout:fixed;flex:1}}
-th{{background:#eef0f6;font-size:8.5pt;text-transform:uppercase;letter-spacing:.05em;text-align:left;padding:1.6mm 2mm;border:.3mm solid #9aa3b8;line-height:1.2;vertical-align:bottom}}
-th small{{display:block;text-transform:none;letter-spacing:0;font-size:7.5pt;color:#5a6379;font-weight:400}}
-td{{border:.3mm solid #9aa3b8;height:9.4mm}}
-.c1{{width:17mm}} .c2{{width:47mm}} .c3{{width:72mm}} .c4{{width:45mm}} .c5{{width:23mm}} .c6{{width:40mm}} .c7{{width:16mm}}
-footer{{display:flex;justify-content:space-between;gap:8mm;margin-top:2.5mm;font-size:7.5pt;color:#5a6379;line-height:1.35}}
+th{{font-size:8.5pt;text-transform:uppercase;letter-spacing:.05em;text-align:left;padding:1.6mm 2mm;border:.35mm solid #000;border-bottom-width:.7mm;line-height:1.2;vertical-align:bottom}}
+th small{{display:block;text-transform:none;letter-spacing:0;font-size:7.5pt;font-weight:400}}
+td{{border:.3mm solid #000;height:9.4mm;padding:0}}
+td.no{{padding:1.2mm 1.5mm}}
+.comb{{display:flex;height:100%}}
+.comb span{{flex:1;border-left:.2mm solid #888;border-bottom:.2mm solid #888}}
+.comb span:last-child{{border-right:.2mm solid #888}}
+.c1{{width:17mm}} .c2{{width:44mm}} .c3{{width:64mm}} .c4{{width:42mm}} .c5{{width:46mm}} .c6{{width:36mm}} .c7{{width:14mm}}
+footer{{display:flex;justify-content:space-between;gap:8mm;margin-top:2.5mm;font-size:7.5pt;line-height:1.35}}
 footer p{{max-width:215mm}}
 </style></head><body>
 <header>
   <img class="crest" src="{data_uri(ASSETS / 'crest.webp', 'image/webp')}" alt="">
   <div><h1>Guest register</h1><div class="sub">Thornbury Bowls Club Inc. · 27 Ballantyne Street, Thornbury</div></div>
-  <div class="page">Sheet started: <b>____ / ____ / 20____</b><br>Sheet no. <b>________</b></div>
+  <div class="fill"><b>Sheet started</b><span></span><b>Sheet no.</b><span></span></div>
 </header>
 <div class="rules">
   <div><b>Guests:</b> sign in on every visit, one line per guest. Give your email or home address. You must stay with your host member while at the club.</div>
@@ -62,7 +68,7 @@ footer p{{max-width:215mm}}
     <th class="c2">Guest name</th>
     <th class="c3">Guest email <small>or home address (street, suburb, postcode)</small></th>
     <th class="c4">Host member name</th>
-    <th class="c5">Member no.</th>
+    <th class="c5">Member number <small>10 digits</small></th>
     <th class="c6">Member's signature <small>guest is with me today</small></th>
     <th class="c7">Staff ✓</th>
   </tr></thead>

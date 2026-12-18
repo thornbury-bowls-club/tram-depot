@@ -88,7 +88,7 @@
       check(EMAIL_RE.test(d.email), f.email, 'email-err', 'That email doesn\u2019t look right. Please check it.');
     }
     check(d.hostName.length >= 2, f.hostName, 'host-name-err', 'Please enter your host member\u2019s name.');
-    check(/^[A-Z0-9-]{1,20}$/.test(d.hostNo), f.hostNo, 'host-no-err', 'Please enter their member number.');
+    check(/^\d{10}$/.test(d.hostNo), f.hostNo, 'host-no-err', d.hostNo ? 'Member numbers have 10 digits. Please check it.' : 'Please enter their member number.');
     check(d.hostOk, f.hostOk, 'host-ok-err', 'Your host member needs to tick this box.');
     return bad.length ? { bad: bad } : d;
   }
