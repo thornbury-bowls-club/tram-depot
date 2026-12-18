@@ -75,15 +75,15 @@ h1{{font-family:Barlow;font-size:50pt;line-height:1;letter-spacing:.03em;text-tr
 </div>
 <div class="stripe"></div>
 <div class="mid">
-  <p class="say">Scan with your phone camera <span>to sign the guest register</span></p>
+  <p class="say">Guests of members: <span>scan to sign the guest register</span></p>
   <div class="qrbox">{qr_svg(url)}</div>
   <p class="url">or visit <b>{html.escape(short)}</b></p>
   <div class="steps">
     <div class="step"><div class="n">1</div>Point your camera<br>at the code</div>
-    <div class="step"><div class="n">2</div>Type your name<br>(email optional)</div>
-    <div class="step"><div class="n">3</div>All done.<br>Enjoy your visit!</div>
+    <div class="step"><div class="n">2</div>Enter your details<br>and your host member's</div>
+    <div class="step"><div class="n">3</div>Your member ticks<br>to confirm. Enjoy!</div>
   </div>
-  <p class="law">Victorian liquor laws ask every guest to sign in <b>each visit</b>.<br>No phone? Just ask at the bar.</p>
+  <p class="law">Victorian liquor laws require guests to <b>sign in every visit</b> and<br><b>stay with their host member</b>. No phone? Ask at the bar.</p>
 </div>
 <div class="bottom">
   <img class="script" src="{data_uri(ASSETS / 'script.webp', 'image/webp')}" alt="Thornbury Bowls Club">

@@ -26,27 +26,63 @@
 
     <!-- Sign-in form -->
     <section id="form-view" class="stack">
-      <p class="lead"><b>Welcome to the club!</b> Victorian liquor laws ask every guest to sign our register each visit. It takes ten seconds.</p>
+      <p class="lead"><b>Welcome to the club!</b> Guests sign in on every visit, together with the member they're visiting with. Victorian liquor laws only allow guests to be served while they're with their host member.</p>
 
-      <form id="guest-form" class="panel stack" novalidate>
+      <form id="guest-form" class="stack" novalidate autocomplete="on">
         <div id="form-alert" class="alert" role="alert" hidden></div>
 
-        <div class="field">
-          <label for="name">Your name</label>
-          <input type="text" id="name" name="name" autocomplete="name" autocapitalize="words" maxlength="100" placeholder="First and last name" aria-describedby="name-err" required>
-          <span id="name-err" class="err" hidden></span>
-        </div>
+        <fieldset class="panel stack">
+          <legend class="sec">About you</legend>
 
-        <div class="field">
-          <label for="email">Email <span class="opt">(optional)</span></label>
-          <input type="email" id="email" name="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="you@example.com" aria-describedby="email-err">
-          <span id="email-err" class="err" hidden></span>
-        </div>
+          <div class="field">
+            <label for="name">Your name</label>
+            <input type="text" id="name" name="name" autocomplete="name" autocapitalize="words" maxlength="100" placeholder="First and last name" aria-describedby="name-err" required>
+            <span id="name-err" class="err" hidden></span>
+          </div>
 
-        <label class="check" for="optin">
-          <input type="checkbox" id="optin" name="optin">
-          <span><span class="lbl">Keep me posted</span><span class="hint">Email me club news and events. Unsubscribe any time.</span></span>
-        </label>
+          <div class="field" id="email-field">
+            <label for="email">Your email</label>
+            <input type="email" id="email" name="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="you@example.com" aria-describedby="email-err">
+            <span id="email-err" class="err" hidden></span>
+            <button type="button" class="btn link left" id="use-address">No email? Give your home address instead</button>
+          </div>
+
+          <div class="field" id="address-field" hidden>
+            <label for="address">Your home address</label>
+            <input type="text" id="address" name="address" autocomplete="street-address" maxlength="200" placeholder="Street, suburb and postcode" aria-describedby="address-err">
+            <span id="address-err" class="err" hidden></span>
+            <button type="button" class="btn link left" id="use-email">Give your email instead</button>
+          </div>
+
+          <label class="check" for="optin" id="optin-wrap">
+            <input type="checkbox" id="optin" name="optin">
+            <span><span class="lbl">Keep me posted <span class="opt">(optional)</span></span><span class="hint">Email me club news and events. Unsubscribe any time.</span></span>
+          </label>
+        </fieldset>
+
+        <fieldset class="panel stack">
+          <legend class="sec">Your host member</legend>
+          <p class="hint">The club member you're visiting with today.</p>
+
+          <div class="two">
+            <div class="field">
+              <label for="host-name">Member's name</label>
+              <input type="text" id="host-name" name="host-name" autocomplete="off" autocapitalize="words" maxlength="100" placeholder="First and last name" aria-describedby="host-name-err">
+              <span id="host-name-err" class="err" hidden></span>
+            </div>
+            <div class="field">
+              <label for="host-no">Member number</label>
+              <input type="text" id="host-no" name="host-no" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="e.g. 1234" aria-describedby="host-no-err">
+              <span id="host-no-err" class="err" hidden></span>
+            </div>
+          </div>
+
+          <label class="check host" for="host-ok">
+            <input type="checkbox" id="host-ok" name="host-ok" aria-describedby="host-ok-err">
+            <span><span class="lbl">Member to tick</span><span>I'm a current member and this guest is with me today.</span></span>
+          </label>
+          <span id="host-ok-err" class="err" hidden></span>
+        </fieldset>
 
         <!-- Left empty by people; filled in by spam bots -->
         <div class="hp" aria-hidden="true"><label for="website">Website</label><input type="text" id="website" name="website" tabindex="-1" autocomplete="off"></div>
@@ -54,10 +90,11 @@
         <button class="btn go" id="submit">Sign in</button>
 
         <p class="notice" id="privacy">
-          We record your name and the date of your visit in the club's guest register, as required by the
-          Liquor Control Reform Act 1998 (Vic). Your email is optional. We only use it for club news if you tick the box,
-          and every email has an unsubscribe link. Only the club's Board and authorised volunteers can see the register,
-          and we show it to Liquor Control Victoria or Victoria Police if they ask. Questions or corrections:
+          We record your name, your email or home address, the date of your visit and your host member's name and number
+          in the club's guest register. The Liquor Control Reform Act 1998 (Vic) and the club's rules require us to keep it.
+          Only the club's Board and authorised volunteers can see the register. We show it to Liquor Control Victoria or
+          Victoria Police if they ask, and delete entries after 13 months. We only send you club news if you tick the box,
+          and every email has an unsubscribe link. Questions or corrections:
           <a id="contact" href="mailto:info@thornburybowls.com.au">info@thornburybowls.com.au</a>.
         </p>
       </form>
@@ -69,11 +106,14 @@
       <h1 id="done-title">You're signed in</h1>
       <div class="ticket">
         <span class="who" id="done-name"></span>
+        <span class="host-line" id="done-host"></span>
         <span class="when" id="done-when"></span>
         <span class="hint" id="done-news" hidden>We'll email you club news. Thanks for keeping in touch.</span>
       </div>
-      <p>Enjoy your visit. If bar staff ask, just show them this screen.</p>
-      <button class="btn primary" id="another" type="button">Sign in another guest</button>
+      <p>Enjoy your visit. Please stay with your host member while you're at the club. If bar staff ask, show them this screen.</p>
+      <button class="btn primary" id="another" type="button">Sign in another guest of <span id="another-host">this member</span></button>
+      <button class="btn link" id="new-host" type="button" hidden>Next guest (different member)</button>
+      <p class="hint" id="countdown" hidden aria-live="polite"></p>
     </section>
 
     <div class="foot"><img src="assets/script.webp" alt="Thornbury Bowls Club" width="170" height="68"></div>

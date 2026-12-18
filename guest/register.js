@@ -9,7 +9,8 @@
     auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'tbc-guest-register' }
   });
   var TZ = 'Australia/Melbourne';
-  var S = { step: 'email', email: '', err: '', rows: [], from: '', to: '', confirm: null, loading: false, msg: '' };
+  var S = { step: 'email', email: '', err: '', rows: [], from: '', to: '', confirm: null, loading: false, msg: '',
+            list: null, upload: null, uploadMsg: '', uploading: false };
 
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var ymd = function (d) { return d.toLocaleDateString('en-CA', { timeZone: TZ }); };            // 2026-11-25
@@ -60,7 +61,7 @@
   /* ---------- Register ---------- */
   function load() {
     S.loading = true; draw();
-    sb.from('guest_visits').select('id, visit_date, guest_name, email, opt_in')
+    sb.from('guest_visits').select('id, visit_date, guest_name, email, guest_address, opt_in, host_name, host_member_no, host_list_name')
       .gte('visit_date', S.from).lte('visit_date', S.to)
       .order('visit_date', { ascending: false }).order('id', { ascending: false }).limit(5000)
       .then(function (r) {
@@ -71,16 +72,118 @@
       });
   }
 
+  function loadList() {
+    sb.from('club_members').select('member_no, is_current, updated_at').limit(10000).then(function (r) {
+      if (r.error) { S.list = { error: r.error.message }; return draw(); }
+      var latest = r.data.reduce(function (m, x) { return x.updated_at > m ? x.updated_at : m; }, '');
+      S.list = { total: r.data.length, current: r.data.filter(function (x) { return x.is_current; }).length, updated: latest };
+      draw();
+    });
+  }
+
+  /* ---------- Member list CSV ---------- */
+  function parseCsv(text) {
+    text = text.replace(/^\ufeff/, '');
+    var first = text.split(/\r?\n/)[0] || '';
+    var delim = [',', ';', '\t'].sort(function (a, b) { return first.split(b).length - first.split(a).length; })[0];
+    var rows = [], row = [], cell = '', q = false;
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+      if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }
+      else if (c === '"') q = true;
+      else if (c === delim) { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(function (r) { return r.some(function (x) { return x.trim(); }); });
+  }
+
+  function parseDate(v) {
+    v = (v || '').trim(); var m;
+    if ((m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+    if ((m = v.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/))) {
+      var y = m[3].length === 2 ? '20' + m[3] : m[3];
+      return y + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);   // Australian day/month/year
+    }
+    return null;
+  }
+
+  // Works out which columns hold the number, name and status, whatever the export calls them
+  function readMemberList(text) {
+    var rows = parseCsv(text);
+    if (rows.length < 2) return { error: 'That file has no member rows.' };
+    var h = rows[0].map(function (x) { return x.trim().toLowerCase().replace(/[_]+/g, ' '); });
+    var find = function (re, not) { for (var i = 0; i < h.length; i++) if (re.test(h[i]) && !(not && not.test(h[i]))) return i; return -1; };
+    var cNo = find(/^(member(ship)?\s*)?(no\.?|number|num|#|id)$|member(ship)?\s*(no|number|id)|bowlslink/);
+    var cName = find(/^(full\s*name|name|member\s*name|display\s*name|member)$/);
+    var cFirst = find(/first|given|preferred/), cLast = find(/last\s*name|surname|family/);
+    var cStatus = find(/status|current|financial|active/);
+    var cExpiry = find(/expir|paid\s*to|valid\s*(to|until)|renewal|end\s*date/);
+    if (cNo < 0 || (cName < 0 && (cFirst < 0 || cLast < 0))) {
+      return { error: 'Couldn\u2019t find a member number column and a name column. The file\u2019s columns are: ' + rows[0].join(', ') +
+        '. Rename them to \u201cMember number\u201d and \u201cName\u201d (or \u201cFirst name\u201d and \u201cLast name\u201d) and try again.' };
+    }
+    var todayS = today(), out = [], skipped = 0, seen = {}, dupes = [];
+    rows.slice(1).forEach(function (r) {
+      var no = (r[cNo] || '').replace(/[\s#]/g, '').toUpperCase();
+      var name = cName >= 0 ? (r[cName] || '') : ((r[cFirst] || '') + ' ' + (r[cLast] || ''));
+      name = name.replace(/\s+/g, ' ').trim();
+      if (!/^[A-Z0-9-]{1,20}$/.test(no) || !name) { skipped++; return; }
+      if (seen[no]) { dupes.push(no); return; }
+      seen[no] = 1;
+      var cur = true;
+      if (cStatus >= 0) cur = /^(y|yes|true|1|current|active|financial|paid|renewed)$/i.test((r[cStatus] || '').trim());
+      else if (cExpiry >= 0) { var d = parseDate(r[cExpiry]); cur = !d || d >= todayS; }
+      out.push({ member_no: no, full_name: name.slice(0, 100), is_current: cur });
+    });
+    if (!out.length) return { error: 'No rows had both a member number and a name.' };
+    return {
+      rows: out, skipped: skipped, dupes: dupes,
+      cols: 'Number: \u201c' + rows[0][cNo] + '\u201d. Name: ' + (cName >= 0 ? '\u201c' + rows[0][cName] + '\u201d' : '\u201c' + rows[0][cFirst] + '\u201d + \u201c' + rows[0][cLast] + '\u201d') +
+        '. Current: ' + (cStatus >= 0 ? '\u201c' + rows[0][cStatus] + '\u201d' : cExpiry >= 0 ? 'from \u201c' + rows[0][cExpiry] + '\u201d (not yet passed)' : 'everyone in the file') + '.'
+    };
+  }
+
+  function listPanel() {
+    var L = S.list, U = S.upload, html = '<section class="panel stack noprint" aria-labelledby="list-h"><h2 class="sec" id="list-h">Member list</h2>';
+    if (!L) html += '<p class="summary">Loading\u2026</p>';
+    else if (L.error) html += '<p class="alert">Couldn\u2019t load the member list: ' + esc(L.error) + '</p>';
+    else if (!L.total) html += '<p class="lead">No member list yet. Until you upload one, sign-ins are accepted with any member number, and staff need to check numbers by hand.</p>';
+    else html += '<p class="lead"><b>' + L.current + ' current members</b>' + (L.total > L.current ? ' (' + (L.total - L.current) + ' lapsed)' : '') +
+      ', uploaded ' + esc(dayLabel(ymd(new Date(L.updated)))) + '. Guests can only sign in with a current member\u2019s number.</p>';
+    if (U && U.rows) {
+      var cur = U.rows.filter(function (r) { return r.is_current; }).length;
+      html += '<div class="panel stack"><p><b>' + U.rows.length + ' members found, ' + cur + ' current.</b> ' + esc(U.cols) + '</p>' +
+        (U.skipped ? '<p class="hint">' + U.skipped + ' row' + (U.skipped === 1 ? '' : 's') + ' skipped (no number or name).</p>' : '') +
+        (U.dupes.length ? '<p class="hint">Duplicate numbers ignored after the first: ' + esc(U.dupes.slice(0, 10).join(', ')) + (U.dupes.length > 10 ? '\u2026' : '') + '</p>' : '') +
+        '<div class="tablewrap"><table><thead><tr><th>Number</th><th>Name</th><th>Current</th></tr></thead><tbody>' +
+        U.rows.slice(0, 5).map(function (r) { return '<tr><td>' + esc(r.member_no) + '</td><td>' + esc(r.full_name) + '</td><td>' + (r.is_current ? 'Yes' : 'No') + '</td></tr>'; }).join('') +
+        '</tbody></table></div>' + (U.rows.length > 5 ? '<p class="hint">First 5 shown.</p>' : '') +
+        '<div class="toolbar"><button class="btn small primary" data-a="listsave"' + (S.uploading ? ' disabled' : '') + '>' + (S.uploading ? 'Saving\u2026' : 'Replace the member list') + '</button>' +
+        '<button class="btn small" data-a="listcancel">Cancel</button></div></div>';
+    } else {
+      html += '<div class="toolbar"><label class="btn small" for="listfile">Upload member list (CSV)</label>' +
+        '<input type="file" id="listfile" accept=".csv,text/csv,text/plain" class="hp"></div>' +
+        '<p class="hint">A CSV with a member number column and a name column (or first and last name). A status column (current, financial, active) or an expiry or paid-to date is used if present; otherwise everyone in the file counts as current. Uploading replaces the whole list.</p>';
+    }
+    if (S.uploadMsg) html += '<p class="' + (/^Saved/.test(S.uploadMsg) ? 'summary' : 'alert') + '" role="status">' + esc(S.uploadMsg) + '</p>';
+    return html + '</section>';
+  }
+
   function draw() {
     var rows = S.rows, optins = rows.filter(function (r) { return r.opt_in; }).length;
     var body = rows.map(function (r, i) {
       var newDay = i === 0 || rows[i - 1].visit_date !== r.visit_date;
       if (S.confirm === r.id) {
-        return '<tr><td colspan="4"><div class="confirm">Delete ' + esc(r.guest_name) + '’s sign-in? This can’t be undone.' +
+        return '<tr><td colspan="5"><div class="confirm">Delete ' + esc(r.guest_name) + '’s sign-in? This can’t be undone.' +
           '<button class="btn small danger" data-a="del" data-id="' + r.id + '">Delete</button><button class="btn small" data-a="nodel">Keep</button></div></td></tr>';
       }
       return '<tr><td class="day">' + (newDay ? esc(dayLabel(r.visit_date)) : '') + '</td>' +
-        '<td>' + esc(r.guest_name) + '</td><td class="e">' + esc(r.email || '') + (r.opt_in ? ' <span class="yes">News</span>' : '') + '</td>' +
+        '<td>' + esc(r.guest_name) + '</td><td class="e">' + esc(r.email || r.guest_address || '') + (r.opt_in ? ' <span class="yes">News</span>' : '') + '</td>' +
+        '<td>' + (r.host_member_no ? esc(r.host_name) + '<span class="sub">No. ' + esc(r.host_member_no) +
+          (r.host_list_name ? ' \u00b7 \u2713 on list' + (r.host_list_name.toLowerCase() !== (r.host_name || '').toLowerCase() ? ' as ' + esc(r.host_list_name) : '') : ' \u00b7 not checked against list') + '</span>'
+          : '<span class="flag">Not recorded</span>') + '</td>' +
         '<td class="noprint"><button class="btn link" data-a="askdel" data-id="' + r.id + '" aria-label="Delete ' + esc(r.guest_name) + '">Delete</button></td></tr>';
     }).join('');
     var range = S.from === S.to ? dayLabel(S.from) : dayLabel(S.from) + ' to ' + dayLabel(S.to);
@@ -102,8 +205,9 @@
       '<p class="summary">' + (S.loading ? 'Loading…' : rows.length + ' sign-in' + (rows.length === 1 ? '' : 's') + (optins ? ' · ' + optins + ' asked for club news' : '')) + '</p>' +
       (S.msg ? '<p class="alert" role="alert">' + esc(S.msg) + '</p>' : '') +
       (rows.length
-        ? '<div class="tablewrap"><table><thead><tr><th>Date</th><th>Name</th><th>Email</th><th class="noprint"></th></tr></thead><tbody>' + body + '</tbody></table></div>'
+        ? '<div class="tablewrap"><table><thead><tr><th>Date</th><th>Guest</th><th>Email or address</th><th>Host member</th><th class="noprint"></th></tr></thead><tbody>' + body + '</tbody></table></div>'
         : (S.loading ? '' : '<div class="panel"><p class="lead">No guests signed in for these dates.</p></div>')) +
+      listPanel() +
       '</div>');
   }
 
@@ -136,7 +240,10 @@
     }
     if (a === 'csv') download('guest-register_' + S.from + '_to_' + S.to + '.csv', csv(S.rows, [
       ['Date', function (r) { return r.visit_date; }],
-      ['Name', function (r) { return r.guest_name; }], ['Email', function (r) { return r.email; }],
+      ['Guest name', function (r) { return r.guest_name; }], ['Email', function (r) { return r.email; }],
+      ['Home address', function (r) { return r.guest_address; }],
+      ['Host member', function (r) { return r.host_name; }], ['Member number', function (r) { return r.host_member_no; }],
+      ['Name on member list', function (r) { return r.host_list_name; }],
       ['Club news', function (r) { return r.opt_in ? 'Yes' : ''; }]]));
     if (a === 'csvnews') {
       var seen = {}, list = S.rows.filter(function (r) { if (!r.opt_in || seen[r.email]) return false; seen[r.email] = 1; return true; });
@@ -145,9 +252,29 @@
         ['LASTNAME', function (r) { return r.guest_name.split(' ').slice(1).join(' '); }], ['SIGNED_UP', function (r) { return r.visit_date; }]]));
     }
     if (a === 'print') window.print();
+    if (a === 'listcancel') { S.upload = null; S.uploadMsg = ''; draw(); }
+    if (a === 'listsave' && S.upload && S.upload.rows) {
+      S.uploading = true; draw();
+      sb.rpc('replace_club_members', { rows: S.upload.rows }).then(function (r) {
+        S.uploading = false;
+        if (r.error) S.uploadMsg = 'Couldn\u2019t save the member list: ' + r.error.message;
+        else { S.uploadMsg = 'Saved ' + r.data + ' members.'; S.upload = null; loadList(); }
+        draw();
+      });
+    }
     if (a === 'signout') sb.auth.signOut().then(function () { S.step = 'email'; S.rows = []; signInView(); });
   });
   app.addEventListener('change', function (e) {
+    if (e.target.id === 'listfile' && e.target.files[0]) {
+      var fr = new FileReader();
+      fr.onload = function () {
+        var res = readMemberList(String(fr.result));
+        if (res.error) { S.upload = null; S.uploadMsg = res.error; } else { S.upload = res; S.uploadMsg = ''; }
+        draw();
+      };
+      fr.readAsText(e.target.files[0]);
+      return;
+    }
     if (e.target.id === 'from' || e.target.id === 'to') {
       S.from = document.getElementById('from').value || today();
       S.to = document.getElementById('to').value || today();
@@ -165,6 +292,7 @@
       }
       S.from = S.to = today();
       load();
+      loadList();
     });
   }
 

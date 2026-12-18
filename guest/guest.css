@@ -109,3 +109,26 @@ td .btn.link{min-height:0;padding:0}
   .tablewrap{border:0}
   th,td{padding:6px 8px}
 }
+
+/* Version 2: sections, host member, tablet mode */
+fieldset{border:1px solid var(--line);margin:0;min-width:0}
+fieldset.panel{padding:18px 20px 20px}
+.sec{font-family:var(--display);font-weight:700;font-size:22px;letter-spacing:.05em;text-transform:uppercase;padding:0 6px;margin-left:-6px;color:var(--ink)}
+fieldset > .hint{margin-top:-8px}
+.two{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px}
+@media (max-width:420px){.two{grid-template-columns:minmax(0,1fr)}}
+.btn.link.left{justify-self:start;padding:0;min-height:36px;font-size:15px}
+.check.host{background:var(--orange-soft);border-color:color-mix(in srgb,var(--orange) 45%,var(--line))}
+.check.host .lbl{color:var(--orange-ink);font-size:13.5px;letter-spacing:.06em;text-transform:uppercase}
+.check.host:has(input:checked){border-color:var(--orange)}
+.check[aria-invalid=true],.check:has(input[aria-invalid=true]){border-color:var(--bad)}
+.ticket .host-line{font-weight:700}
+/* Bar tablet: bigger targets, wider column */
+body.tablet .wrap{max-width:720px}
+body.tablet{font-size:19px}
+body.tablet input[type=text],body.tablet input[type=email]{min-height:60px;font-size:21px}
+body.tablet .btn.go{min-height:68px;font-size:28px}
+body.tablet .check input{width:30px;height:30px}
+body.tablet .check{grid-template-columns:32px 1fr}
+td .sub{display:block;color:var(--muted);font-size:13.5px}
+.flag{display:inline-block;font-size:12.5px;font-weight:700;padding:2px 8px;border-radius:5px;background:var(--surface-2);color:var(--muted)}
