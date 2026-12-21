@@ -130,6 +130,21 @@
       return rows && rows[0] ? toMember(rows[0]) : { email: s.user.email.toLowerCase(), active: false, missing: true };
     },
 
+    /* Club calendar (read-only copy of the members' Google calendar, refreshed every 30 minutes) */
+    async clubEvents() {
+      const since = new Date(Date.now() - 864e5).toISOString();
+      const rows = await run(client().from('club_events').select('id,uid,starts_at,ends_at,all_day,title,details,location,kind')
+        .gte('ends_at', since).order('starts_at').limit(2000));
+      return rows.map((r) => ({ id: String(r.id), uid: r.uid, start: new Date(r.starts_at), end: new Date(r.ends_at), allDay: r.all_day,
+        title: r.title, details: r.details || '', where: r.location || '', kind: r.kind }));
+    },
+    async calendarInfo() {
+      const { data, error } = await client().from('app_settings').select('key,value').like('key', 'calendar_%');
+      if (error) return {};
+      return Object.fromEntries((data || []).map((r) => [r.key, r.value]));
+    },
+    async calendarSyncNow() { await run(client().rpc('calendar_sync_now')); },
+
     async dbVersion() {
       try {
         const { data, error } = await client().from('app_settings').select('value').eq('key', 'db_version').limit(1);

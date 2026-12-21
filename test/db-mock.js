@@ -27,6 +27,25 @@
       questions: [{ id: uid(), asker_id: 'm-alex', asker_name: 'Alex M.', body: 'Is it still free?', answer: 'Yes, pick up any time.', answered_at: null, hidden: false, created_at: new Date(now() - 5400e3).toISOString() }] });
   reports.push({ id: uid(), listing_id: rep.id, reporter_id: 'm-alex', reason: 'Already gone', created_at: new Date().toISOString(), resolved_at: null });
 
+  /* club calendar: times are Melbourne wall-clock, built from today's date */
+  const melb = (dayOffset, h, m) => {
+    const p = {}; new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Melbourne', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date(now() + dayOffset * DAY)).forEach((x) => { p[x.type] = x.value; });
+    const guess = Date.UTC(+p.year, +p.month - 1, +p.day, h, m) - 11 * 36e5;   // AEDT; good enough for tests
+    return new Date(guess);
+  };
+  const calEvents = () => {
+    const out = [], E = (id, d, h, m, mins, title, kind, where, details, allDayDays) => out.push(allDayDays
+      ? { id, uid: id, start: melb(d, 0, 0), end: melb(d + allDayDays, 0, 0), allDay: true, title, kind, where: where || '', details: details || '' }
+      : { id, uid: id, start: melb(d, h, m), end: new Date(melb(d, h, m).getTime() + mins * 60e3), allDay: false, title, kind, where: where || '', details: details || '' });
+    for (let w = 0; w < 10; w++) E('tw' + w, 1 + w * 7, 17, 30, 180, 'Twilight social bowls', 'bowls', 'Top green', 'Casual game, all welcome.\nBowls available to borrow.');
+    E('triv', 2, 18, 30, 210, 'Trivia night', 'social', 'Clubhouse', 'Teams of up to six, $5 a head. Details at https://thornburybowls.com.au');
+    E('wb', 4, 9, 30, 150, 'Working bee', 'club', 'Meet at the shed', '');
+    E('close', 10, 0, 0, 0, 'Club closed', 'club', '', 'Back on the greens on the 4th.', 3);
+    E('pen', 0, 13, 0, 240, 'Pennant v Northcote', 'comp', 'Both greens', '');
+    E('untag', 20, 10, 0, 60, 'Committee meeting', 'club', 'Clubhouse', '');
+    return out.sort((a, b) => a.start - b.start);
+  };
+
   let session = null;
   try { session = JSON.parse(localStorage.getItem('mock-session')); } catch (e) {}
   const me = () => session && members.find((m) => m.email === session.email && m.active);
@@ -55,7 +74,10 @@
     async verifyCode(email, token) { await delay(); if (token !== '123456') throw new Error("That code didn't work. Check it's from the latest email, or send a new code."); session = { email }; localStorage.setItem('mock-session', JSON.stringify(session)); },
     async signOut() { session = null; localStorage.removeItem('mock-session'); },
     async me() { if (!session) return null; const m = members.find((x) => x.email === session.email); return m ? Object.assign({}, m) : { email: session.email, active: false }; },
-    async dbVersion() { return window.__mockDbVersion !== undefined ? window.__mockDbVersion : '1.1'; },
+    async dbVersion() { return window.__mockDbVersion !== undefined ? window.__mockDbVersion : '2.0'; },
+    async clubEvents() { await delay(); need(); return calEvents().map((e) => Object.assign({}, e)); },
+    async calendarInfo() { need(); return Object.assign({ calendar_name: 'TBC Members (TEST)', calendar_status: 'ok', calendar_count: String(calEvents().length), calendar_synced_at: new Date(Date.now() - 12 * 60e3).toISOString() }, window.__mockCal || {}); },
+    async calendarSyncNow() { await delay(); if (!isMod()) throw new Error('Only moderators can do that'); window.__mockSynced = (window.__mockSynced || 0) + 1; },
     async listings() { await delay(); need(); return listings.filter(visibleTo).sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).map(toL); },
     async signUrls(paths) { const o = {}; paths.forEach((p) => { if (blobs[p]) o[p] = blobs[p]; }); return o; },
     async createListing(row, files) {

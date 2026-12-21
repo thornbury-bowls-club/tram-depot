@@ -289,3 +289,26 @@ body.noscroll{overflow:hidden}
 .vnext{right:10px;top:50%;transform:translateY(-50%) scaleX(-1)}
 .vcount{position:absolute;bottom:max(14px,env(safe-area-inset-bottom,0px));left:0;right:0;text-align:center;color:#fff;font-weight:700;font-size:15px}
 @media (prefers-reduced-motion:no-preference){.viewer{animation:vfade .15s ease-out}@keyframes vfade{from{opacity:0}}}
+
+/* 2.0: What's on (club calendar) */
+.kdot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;vertical-align:1px;background:#5a6379;flex:none}
+.k-bowls{background:#1d6fd6}.k-social{background:#d4537e}.k-club{background:#6b7489}.k-comp{background:var(--orange)}
+.agenda{display:grid;gap:18px;padding-top:12px}
+.day h2{font-family:var(--font-display);font-size:18px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:0 0 2px}
+.day.today h2{color:var(--orange-ink)}
+.ev{display:grid;grid-template-columns:84px minmax(0,1fr);gap:14px;align-items:start;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:11px 0;cursor:pointer;color:inherit;font:inherit}
+.day h2+.ev{border-top:0}
+.ev:hover .ev-title{text-decoration:underline}
+.ev-t{font-family:var(--font-display);font-weight:700;font-size:23px;line-height:1.05;white-space:nowrap}
+.ev-t small{display:block;font-family:var(--font-body,inherit);font-size:12.5px;font-weight:700;color:var(--muted);margin-top:3px;letter-spacing:0}
+.ev-b{display:grid;gap:2px;min-width:0}
+.ev-title{font-weight:700;line-height:1.3;display:flex;align-items:baseline}
+.ev-title .kdot{transform:translateY(-1px)}
+.chip .kdot{margin-right:6px}
+.evd .tag{display:inline-flex;align-items:center}
+.evdesc{margin:0;white-space:pre-wrap;line-height:1.55}
+.evdesc a,.maplink{color:var(--orange-ink);font-weight:700}
+.maplink{margin-left:6px;font-size:14px}
+@media (max-width:520px){.ev{grid-template-columns:70px minmax(0,1fr);gap:10px}.ev-t{font-size:20px}}
+.tab .ts{display:none}
+@media (max-width:520px){.tab .tl{display:none}.tab .ts{display:inline}}

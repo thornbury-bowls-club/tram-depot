@@ -14,6 +14,16 @@ and on the site's "What's new" page (`site/version.js`).
   website version needs, and moderators see a warning if they don't match. Each release below says
   whether the database script must be re-run.
 
+## 2.0 · in progress (preview only)
+- **What's on**: the club calendar in the Depot. Events from the members' Google calendar by day,
+  with Bowls / Social / Club / Comp filters, event details with a map link, and "Add to my calendar".
+  Repeating events, moved or deleted repeats, all-day and multi-day events, and daylight saving are handled.
+- The database reads the calendar's secret iCal address every 30 minutes (`club_events`). Event type
+  comes from a tag in the description (`#bowls`, `#social`, `#club`, `#comp`; `#hide` keeps an event off).
+  Moderators see the connection status and an **Update now** button.
+- **Database:** re-run `supabase/01_setup.sql` (database version 2.0), then save the calendar's secret
+  address with `supabase/03_secrets.sql`.
+
 ## 1.2 · 12 December 2026
 - Photos are shown whole everywhere (browse cards, listing page, My listings, posting), on a
   blurred copy of the photo that fills the frame, so nothing is cut off. (#22)

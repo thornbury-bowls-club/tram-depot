@@ -3,10 +3,13 @@
    bump `version` and `date`, add a `notes` entry, and set `db` to the database script version
    this site needs. `db` only changes when supabase/01_setup.sql changes. Tag as depot-vX.Y(.Z). */
 window.DEPOT_VERSION = {
-  version: '1.2',
-  date: '2026-12-12',
-  db: '1.1',
+  version: '2.0',
+  date: '2026-12-21',
+  db: '2.0',
   notes: [
+    { version: '2.0', date: '2026-12-21', items: [
+      'New What\'s on page: club events from the club calendar, by day, with filters for Bowls, Social, Club and Comp. Tap an event for details and to add it to your own calendar.'
+    ] },
     { version: '1.2', date: '2026-12-12', items: [
       'Photos are never cut off. You always see the whole photo, with a soft blurred background filling any space around it.',
       'Tap the photo on a listing to see it full screen. Swipe or use the arrows to see the other photos.',

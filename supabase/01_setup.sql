@@ -779,6 +779,370 @@ select cron.schedule('tram-depot-trash',     '15 * * * *',  'select public.empty
 select cron.schedule('tram-depot-brevo-keepalive', '0 22 * * 0', 'select public.brevo_keepalive()');   -- weekly, Monday morning
 
 -- ---------------------------------------------------------------------
+-- 13b. Club calendar: a read-only copy of the members' Google calendar
+--
+-- Every 30 minutes the database downloads the calendar's private iCal
+-- address (saved in Vault as calendar_ics_url, see 03_secrets.sql),
+-- works out every event in the next 13 months (repeats, moved and
+-- deleted repeats, all-day events) and replaces public.club_events.
+-- Members read club_events; nobody can change it from the website.
+--
+-- Event types come from a tag in the event's description:
+--   #bowls  #social  #club  #comp   (no tag: shown as Club)
+--   #hide   keeps an event off the Depot altogether
+-- ---------------------------------------------------------------------
+create table if not exists public.club_events (
+  id        bigint generated always as identity primary key,
+  uid       text not null,
+  starts_at timestamptz not null,
+  ends_at   timestamptz not null,
+  all_day   boolean not null default false,
+  title     text not null,
+  details   text not null default '',
+  location  text not null default '',
+  kind      text not null default 'club' check (kind in ('bowls', 'social', 'club', 'comp')),
+  unique (uid, starts_at)
+);
+create index if not exists club_events_starts_idx on public.club_events (starts_at);
+
+alter table public.club_events enable row level security;
+drop policy if exists club_events_read on public.club_events;
+create policy club_events_read on public.club_events for select to authenticated
+  using ((select public.is_member()));
+revoke all on public.club_events from anon, authenticated;
+grant select on public.club_events to authenticated;
+
+insert into public.app_settings (key, value) values
+  ('calendar_tz', 'Australia/Melbourne'),
+  ('calendar_request_id', ''),
+  ('calendar_synced_at', ''),
+  ('calendar_status', 'Not set up yet'),
+  ('calendar_name', ''),
+  ('calendar_count', '0')
+on conflict (key) do nothing;
+
+create or replace function public.set_setting(p_key text, p_value text)
+returns void language sql security definer set search_path = '' as $$
+  insert into public.app_settings (key, value) values (p_key, coalesce(p_value, ''))
+  on conflict (key) do update set value = excluded.value
+$$;
+
+-- iCal text value: \n, \, \; and \\ escapes
+create or replace function public.ics_unescape(v text)
+returns text language sql immutable set search_path = '' as $$
+  select replace(replace(replace(replace(replace(replace(coalesce(v, ''),
+    '\\', chr(1)), '\n', E'\n'), '\N', E'\n'), '\,', ','), '\;', ';'), chr(1), '\')
+$$;
+
+-- Google keeps simple formatting as HTML; members see plain text
+create or replace function public.html_to_text(v text)
+returns text language plpgsql immutable set search_path = '' as $$
+declare t text := coalesce(v, '');
+begin
+  if t !~ '<[a-zA-Z/!]' and t !~ '&[a-z#0-9]+;' then return btrim(t); end if;
+  t := regexp_replace(t, '<br\s*/?>', E'\n', 'gi');
+  t := regexp_replace(t, '</(p|div|li|h[1-6])>', E'\n', 'gi');
+  t := regexp_replace(t, '<li[^>]*>', '• ', 'gi');
+  t := regexp_replace(t, '<[^>]*>', '', 'g');
+  t := replace(replace(replace(replace(replace(replace(t,
+    '&nbsp;', ' '), '&lt;', '<'), '&gt;', '>'), '&quot;', '"'), '&#39;', ''''), '&amp;', '&');
+  t := regexp_replace(t, E'\n{3,}', E'\n\n', 'g');
+  return btrim(t);
+end $$;
+
+-- A date or date-time value → the local wall-clock time in the event's time zone.
+-- p_params is the property's ;PARAM=… text. Returns null if it can't be read.
+create or replace function public.ics_local(p_value text, p_params text, p_tz text, out local_ts timestamp, out is_date boolean)
+language plpgsql stable set search_path = '' as $$
+declare v text := btrim(coalesce(p_value, '')); tzid text;
+begin
+  is_date := v ~ '^\d{8}$' or coalesce(p_params, '') ~* 'VALUE=DATE(;|$)';
+  if v ~ '^\d{8}$' then local_ts := to_date(v, 'YYYYMMDD')::timestamp; return; end if;
+  if v !~ '^\d{8}T\d{6}Z?$' then local_ts := null; return; end if;
+  if v like '%Z' then
+    local_ts := (to_timestamp(left(v, 15), 'YYYYMMDD"T"HH24MISS')::timestamp at time zone 'UTC') at time zone p_tz;
+  else
+    tzid := substring(coalesce(p_params, '') from 'TZID="?([^;":]+)');
+    local_ts := to_timestamp(v, 'YYYYMMDD"T"HH24MISS')::timestamp;
+    if tzid is not null and tzid <> p_tz and exists (select 1 from pg_catalog.pg_timezone_names where name = tzid) then
+      local_ts := (local_ts at time zone tzid) at time zone p_tz;
+    end if;
+  end if;
+end $$;
+
+-- The days of a month that match an RRULE's BYDAY / BYMONTHDAY parts
+create or replace function public.rrule_month_days(p_month date, p_byday text[], p_bymonthday int[], p_default_day int)
+returns setof date language plpgsql immutable set search_path = '' as $$
+declare
+  last_day date := (date_trunc('month', p_month) + interval '1 month - 1 day')::date;
+  first_day date := date_trunc('month', p_month)::date;
+  d text; n int; wd int; dd date; k int; m text[];
+begin
+  if p_bymonthday is not null then
+    foreach n in array p_bymonthday loop
+      dd := case when n > 0 then first_day + (n - 1) else last_day + (n + 1) end;
+      if dd between first_day and last_day then return next dd; end if;
+    end loop;
+    return;
+  end if;
+  if p_byday is not null then
+    foreach d in array p_byday loop
+      m := regexp_match(d, '^([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$');
+      if m is null then continue; end if;
+      wd := array_position(array['SU','MO','TU','WE','TH','FR','SA'], m[2]) - 1;
+      if m[1] is null then
+        for dd in select g::date from generate_series(first_day, last_day, interval '1 day') g where extract(dow from g) = wd loop
+          return next dd;
+        end loop;
+      else
+        k := m[1]::int;
+        if k > 0 then dd := first_day + ((wd - extract(dow from first_day)::int + 7) % 7) + (k - 1) * 7;
+        else dd := last_day - ((extract(dow from last_day)::int - wd + 7) % 7) + (k + 1) * 7; end if;
+        if dd between first_day and last_day then return next dd; end if;
+      end if;
+    end loop;
+    return;
+  end if;
+  if p_default_day <= extract(day from last_day) then return next first_day + (p_default_day - 1); end if;
+end $$;
+
+-- Every start (local wall-clock time) of a repeating event, from its first
+-- start up to p_until_local. Handles FREQ DAILY/WEEKLY/MONTHLY/YEARLY with
+-- INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH and BYSETPOS.
+create or replace function public.rrule_starts(p_start timestamp, p_rule text, p_tz text, p_until_local timestamp)
+returns setof timestamp language plpgsql stable set search_path = '' as $$
+declare
+  parts jsonb := '{}'; kv text[]; p text;
+  freq text; intv int; cnt int; until_local timestamp; byday text[]; bymd int[]; bymonth int[]; setpos int[];
+  wkst int; t time := p_start::time; made int := 0; k int := 0; guard int := 0;
+  cands timestamp[]; c timestamp; base date; dd date; m int;
+begin
+  foreach p in array string_to_array(upper(coalesce(p_rule, '')), ';') loop
+    kv := regexp_match(p, '^([A-Z]+)=(.*)$');
+    if kv is not null then parts := parts || jsonb_build_object(kv[1], kv[2]); end if;
+  end loop;
+  freq := parts->>'FREQ';
+  intv := greatest(coalesce((parts->>'INTERVAL')::int, 1), 1);
+  cnt := (parts->>'COUNT')::int;
+  if parts ? 'UNTIL' then
+    if parts->>'UNTIL' ~ '^\d{8}$' then until_local := to_date(parts->>'UNTIL', 'YYYYMMDD') + time '23:59:59';
+    else until_local := (public.ics_local(parts->>'UNTIL', '', p_tz)).local_ts; end if;
+  end if;
+  byday := case when parts ? 'BYDAY' then string_to_array(parts->>'BYDAY', ',') end;
+  bymd := case when parts ? 'BYMONTHDAY' then string_to_array(parts->>'BYMONTHDAY', ',')::int[] end;
+  bymonth := case when parts ? 'BYMONTH' then string_to_array(parts->>'BYMONTH', ',')::int[] end;
+  setpos := case when parts ? 'BYSETPOS' then string_to_array(parts->>'BYSETPOS', ',')::int[] end;
+  wkst := coalesce(array_position(array['SU','MO','TU','WE','TH','FR','SA'], parts->>'WKST') - 1, 1);
+
+  if freq is null or freq not in ('DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY') then
+    return next p_start; return;   -- unknown rule: show the first one only
+  end if;
+
+  loop
+    guard := guard + 1; exit when guard > 5000;
+    cands := '{}';
+    if freq = 'DAILY' then
+      c := p_start + make_interval(days => k * intv);
+      if (byday is null or exists (select 1 from unnest(byday) b where right(b, 2) = (array['SU','MO','TU','WE','TH','FR','SA'])[extract(dow from c)::int + 1]))
+         and (bymonth is null or extract(month from c)::int = any (bymonth)) then cands := array[c]; end if;
+      base := c::date;
+    elsif freq = 'WEEKLY' then
+      base := p_start::date - ((extract(dow from p_start)::int - wkst + 7) % 7) + k * 7 * intv;
+      select coalesce(array_agg(x order by x), '{}') into cands from (
+        select (base + ((wd - wkst + 7) % 7)) + t as x
+        from unnest(coalesce(byday, array[(array['SU','MO','TU','WE','TH','FR','SA'])[extract(dow from p_start)::int + 1]])) b,
+             lateral (select array_position(array['SU','MO','TU','WE','TH','FR','SA'], right(b, 2)) - 1 as wd) w
+        where w.wd is not null) s
+      where bymonth is null or extract(month from s.x)::int = any (bymonth);
+    elsif freq = 'MONTHLY' then
+      base := (date_trunc('month', p_start) + make_interval(months => k * intv))::date;
+      if bymonth is null or extract(month from base)::int = any (bymonth) then
+        select coalesce(array_agg(x order by x), '{}') into cands
+          from (select distinct d + t as x from public.rrule_month_days(base, byday, bymd, extract(day from p_start)::int) d) s;
+      end if;
+    else -- YEARLY
+      base := (date_trunc('year', p_start) + make_interval(years => k * intv))::date;
+      select coalesce(array_agg(x order by x), '{}') into cands from (
+        select distinct d + t as x
+        from unnest(coalesce(bymonth, array[extract(month from p_start)::int])) mo,
+             lateral public.rrule_month_days(make_date(extract(year from base)::int, mo, 1),
+               byday, case when bymd is null and byday is null then array[extract(day from p_start)::int] else bymd end,
+               extract(day from p_start)::int) d) s;
+    end if;
+
+    if setpos is not null and array_length(cands, 1) > 0 then
+      select coalesce(array_agg(cands[case when sp > 0 then sp else array_length(cands, 1) + sp + 1 end] order by sp), '{}')
+        into cands from unnest(setpos) sp
+        where abs(sp) between 1 and array_length(cands, 1);
+    end if;
+
+    foreach c in array cands loop
+      continue when c < p_start;
+      if until_local is not null and c > until_local then return; end if;
+      if c > p_until_local then return; end if;
+      made := made + 1;
+      return next c;
+      if cnt is not null and made >= cnt then return; end if;
+    end loop;
+    if base > p_until_local::date + 1 then return; end if;
+    k := k + 1;
+  end loop;
+end $$;
+
+-- Read a whole iCal file and replace public.club_events with its events
+-- from 31 days ago to 13 months ahead. Returns the number of events.
+create or replace function public.calendar_apply(p_ics text)
+returns int language plpgsql security definer set search_path = '' as $$
+declare
+  tz text := coalesce(nullif(public.setting('calendar_tz'), ''), 'Australia/Melbourne');
+  win_from timestamptz := now() - interval '31 days';
+  win_to   timestamptz := now() + interval '13 months';
+  txt text; blk text; ln text; m text[]; ev jsonb; nm text; n int;
+  st record; en record; dur interval; is_all boolean; s timestamp; e timestamp; ex timestamptz;
+  descr text; ekind text; rid timestamptz;
+begin
+  txt := regexp_replace(replace(coalesce(p_ics, ''), E'\r\n', E'\n'), E'\n[ \t]', '', 'g');
+  if txt !~ 'BEGIN:VCALENDAR' then raise exception 'Not a calendar file'; end if;
+
+  create temp table if not exists _cal_ev (uid text, recid timestamptz, recid_date date, props jsonb) on commit drop;
+  create temp table if not exists _cal_out (uid text, recid timestamptz, starts_at timestamptz, ends_at timestamptz,
+    all_day boolean, title text, details text, location text, kind text, cancelled boolean) on commit drop;
+  truncate _cal_ev; truncate _cal_out;
+
+  -- 1. split into events; each property kept as {"NAME": [[params, value], …]}
+  for blk in select x[1] from regexp_matches(txt, 'BEGIN:VEVENT\n(.*?)\nEND:VEVENT', 'g') x loop
+    ev := '{}';
+    foreach ln in array string_to_array(blk, E'\n') loop
+      m := regexp_match(ln, '^([A-Za-z0-9-]+)((?:;[^:;]+=(?:"[^"]*"|[^:;]*))*):(.*)$');
+      continue when m is null;
+      nm := upper(m[1]);
+      ev := jsonb_set(ev, array[nm], coalesce(ev->nm, '[]') || jsonb_build_array(jsonb_build_array(coalesce(m[2], ''), m[3])));
+    end loop;
+    continue when ev->'UID' is null or ev->'DTSTART' is null;
+    insert into _cal_ev values (ev->'UID'->0->>1,
+      case when ev ? 'RECURRENCE-ID' then
+        (select r.local_ts at time zone tz from public.ics_local(ev->'RECURRENCE-ID'->0->>1, ev->'RECURRENCE-ID'->0->>0, tz) r) end,
+      null, ev);
+  end loop;
+
+  -- 2. every instance of every event
+  for ev, blk, rid in select props, uid, recid from _cal_ev order by recid nulls first loop
+    select * into st from public.ics_local(ev->'DTSTART'->0->>1, ev->'DTSTART'->0->>0, tz);
+    continue when st.local_ts is null;
+    is_all := st.is_date;
+    if ev ? 'DTEND' then
+      select * into en from public.ics_local(ev->'DTEND'->0->>1, ev->'DTEND'->0->>0, tz);
+      dur := coalesce(en.local_ts - st.local_ts, interval '0');
+    elsif ev ? 'DURATION' then
+      begin dur := (ev->'DURATION'->0->>1)::interval; exception when others then dur := interval '0'; end;
+    else dur := case when is_all then interval '1 day' else interval '0' end;
+    end if;
+    if dur < interval '0' then dur := interval '0'; end if;
+
+    descr := public.html_to_text(public.ics_unescape(ev->'DESCRIPTION'->0->>1));
+    continue when descr ~* '(^|\s)#hide\M';
+    ekind := lower(substring(descr from '(?i)#(bowls|social|club|comp)\M'));
+    descr := btrim(regexp_replace(descr, '(?i)(^|\s)#(bowls|social|club|comp)\M', '\1', 'g'));
+
+    for s in
+      select x from public.rrule_starts(st.local_ts, ev->'RRULE'->0->>1, tz, (win_to at time zone tz)) x
+      where ev ? 'RRULE' and not ev ? 'RECURRENCE-ID'
+      union all select st.local_ts where not (ev ? 'RRULE') or ev ? 'RECURRENCE-ID'
+      union select r.local_ts from jsonb_array_elements(coalesce(ev->'RDATE', '[]')) rd,
+        lateral unnest(string_to_array(rd->>1, ',')) v, lateral public.ics_local(v, rd->>0, tz) r
+        where r.local_ts is not null and not ev ? 'RECURRENCE-ID'
+    loop
+      e := s + dur;
+      insert into _cal_out values (blk, rid,
+        s at time zone tz, e at time zone tz, is_all,
+        coalesce(nullif(btrim(public.ics_unescape(ev->'SUMMARY'->0->>1)), ''), '(No title)'),
+        coalesce(descr, ''), btrim(public.ics_unescape(ev->'LOCATION'->0->>1)), coalesce(ekind, 'club'),
+        upper(coalesce(ev->'STATUS'->0->>1, '')) = 'CANCELLED');
+    end loop;
+
+    -- deleted repeats
+    if not ev ? 'RECURRENCE-ID' then
+      for ex in select r.local_ts at time zone tz
+                from jsonb_array_elements(coalesce(ev->'EXDATE', '[]')) xd,
+                     lateral unnest(string_to_array(xd->>1, ',')) v, lateral public.ics_local(v, xd->>0, tz) r
+                where r.local_ts is not null loop
+        delete from _cal_out where uid = blk and recid is null and (starts_at = ex or (all_day and (starts_at at time zone tz)::date = (ex at time zone tz)::date));
+      end loop;
+    end if;
+  end loop;
+
+  -- 3. a moved or cancelled single repeat replaces the original one
+  delete from _cal_out o using _cal_out c
+   where o.recid is null and c.recid is not null and o.uid = c.uid
+     and (o.starts_at = c.recid or (o.all_day and (o.starts_at at time zone tz)::date = (c.recid at time zone tz)::date));
+
+  delete from public.club_events where true;
+  insert into public.club_events (uid, starts_at, ends_at, all_day, title, details, location, kind)
+  select distinct on (uid, starts_at) uid, starts_at, ends_at, all_day, left(title, 200), left(details, 2000), left(location, 300), kind
+    from _cal_out
+   where not cancelled and ends_at >= win_from and starts_at <= win_to
+   order by uid, starts_at, recid nulls last;
+  get diagnostics n = row_count;
+
+  perform public.set_setting('calendar_name', btrim(public.ics_unescape(substring(txt from E'X-WR-CALNAME:([^\n]*)'))));
+  return n;
+end $$;
+
+-- Ask for the calendar file (the answer arrives a few seconds later)
+create or replace function public.calendar_fetch()
+returns void language plpgsql security definer set search_path = '' as $$
+declare url text; req bigint;
+begin
+  select decrypted_secret into url from vault.decrypted_secrets where name = 'calendar_ics_url' limit 1;
+  if url is null or url !~ '^https://' then
+    perform public.set_setting('calendar_status', 'No calendar address saved yet');
+    return;
+  end if;
+  req := net.http_get(url := url, timeout_milliseconds := 20000);
+  perform public.set_setting('calendar_request_id', req::text);
+end $$;
+
+-- Pick up the calendar file and update club_events
+create or replace function public.calendar_process()
+returns text language plpgsql security definer set search_path = '' as $$
+declare req bigint := nullif(public.setting('calendar_request_id'), '')::bigint; r record; n int;
+begin
+  if req is null then return 'nothing to do'; end if;
+  select status_code, content, timed_out, error_msg into r from net._http_response where id = req;
+  if not found then return 'waiting'; end if;
+  perform public.set_setting('calendar_request_id', '');
+  if r.status_code = 200 and r.content like 'BEGIN:VCALENDAR%' then
+    begin
+      n := public.calendar_apply(r.content);
+      perform public.set_setting('calendar_synced_at', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'));
+      perform public.set_setting('calendar_count', n::text);
+      perform public.set_setting('calendar_status', 'ok');
+      return 'ok: ' || n || ' events';
+    exception when others then
+      perform public.set_setting('calendar_status', 'Could not read the calendar: ' || left(sqlerrm, 200));
+      return 'error';
+    end;
+  end if;
+  perform public.set_setting('calendar_status', case
+    when r.timed_out then 'Google did not answer in time'
+    when r.status_code in (401, 403, 404) then 'Google refused the calendar address (HTTP ' || r.status_code || '). It may have been reset: save the new secret address.'
+    when r.status_code is null then 'Could not reach Google: ' || coalesce(left(r.error_msg, 150), 'unknown error')
+    else 'Google answered HTTP ' || r.status_code end);
+  return 'error';
+end $$;
+
+-- Moderators: "Update now" button
+create or replace function public.calendar_sync_now()
+returns void language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.is_moderator() then raise exception 'Only moderators can do that'; end if;
+  perform public.calendar_fetch();
+end $$;
+
+select cron.schedule('tram-depot-calendar-fetch',   '*/30 * * * *', 'select public.calendar_fetch()');
+select cron.schedule('tram-depot-calendar-process', '*/2 * * * *',  'select public.calendar_process()');
+
+-- ---------------------------------------------------------------------
 -- 14. Function access
 -- ---------------------------------------------------------------------
 revoke execute on all functions in schema public from public, anon, authenticated;
@@ -790,6 +1154,7 @@ grant execute on function public.short_name(text) to authenticated;
 grant execute on function public.display_label(text, text) to authenticated;
 grant execute on function public.set_my_nickname(text) to authenticated;
 grant execute on function public.member_import(jsonb, boolean) to authenticated;
+grant execute on function public.calendar_sync_now() to authenticated;
 
 grant execute on function public.hook_before_user_created(jsonb) to supabase_auth_admin;
 
@@ -817,7 +1182,7 @@ create policy "tram_depot_photos_delete" on storage.objects for delete to authen
 -- ---------------------------------------------------------------------
 -- 16. Database version (the website checks this; bump with each release)
 -- ---------------------------------------------------------------------
-insert into public.app_settings (key, value) values ('db_version', '1.1')
+insert into public.app_settings (key, value) values ('db_version', '2.0')
 on conflict (key) do update set value = excluded.value;
 
 -- =====================================================================

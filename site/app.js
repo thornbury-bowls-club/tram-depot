@@ -40,8 +40,8 @@
 
   /* ---------- the club's structure ---------- */
   const SECTIONS = [
-    { id: 'market', name: 'Marketplace', blurb: 'Sell, give away or ask for an item or service', icon: 'tag' },
-    { id: 'bowlers', name: 'Bowlers wanted', blurb: 'Find players for social bowls or a tournament', icon: 'people' },
+    { id: 'market', name: 'Marketplace', short: 'Market', blurb: 'Sell, give away or ask for an item or service', icon: 'tag' },
+    { id: 'bowlers', name: 'Bowlers wanted', short: 'Bowlers', blurb: 'Find players for social bowls or a tournament', icon: 'people' },
     { id: 'social', name: 'Social', blurb: 'Share a non-bowling social event', icon: 'glass' }
   ];
   const CATS = {
@@ -68,7 +68,8 @@
     q: '', sort: {}, detail: null, photoIdx: 0, form: null, errs: {}, confirm: null, extend: null,
     signStep: 'email', signEmail: '', signErr: '', busy: false, reporting: null, reported: null,
     modTab: 'reports', csv: '', csvMsg: '', csvRows: null, csvPreview: null, nm: { name: '', email: '' }, nmErr: '', ms: '', rmConfirm: null,
-    listings: [], urls: {}, members: [], reports: [], loadErr: '', dbVersion: undefined
+    listings: [], urls: {}, members: [], reports: [], loadErr: '', dbVersion: undefined,
+    events: null, eventsAt: 0, calInfo: {}, calFilter: 'all', calDays: 42, evId: null
   };
   try { S.sort = JSON.parse(localStorage.getItem('depot-sort') || '{}') || {}; } catch (e) { S.sort = {}; }
   try { S.signEmail = localStorage.getItem('depot-email') || ''; } catch (e) { /* private mode */ }
@@ -123,6 +124,12 @@
   const fail = (e) => { console.error(e); toast((e && e.message) || 'Something went wrong. Try again.', false, true); };
 
   /* ---------- data loading ---------- */
+  async function loadEvents() {
+    try {
+      const [ev, info] = await Promise.all([db.clubEvents(), db.calendarInfo()]);
+      S.events = ev; S.calInfo = info || {}; S.eventsAt = Date.now();
+    } catch (e) { if (!S.events) S.events = []; fail(e); }
+  }
   async function refresh() {
     S.listings = await db.listings();
     await loadPhotoLinks();
@@ -167,6 +174,10 @@
     } else if (h === 'mine') S.view = 'mine';
     else if (h === 'profile') S.view = 'profile';
     else if (h === 'whatsnew') S.view = 'whatsnew';
+    else if (h === 'whatson' || h.startsWith('event-')) {
+      S.view = h === 'whatson' ? 'calendar' : 'event'; S.evId = h === 'whatson' ? null : h.slice(6);
+      if (!S.events || Date.now() - S.eventsAt > 5 * 60e3) { render(); await loadEvents(); }
+    }
     else if (h === 'mod' && isMod()) { S.view = 'mod'; try { await loadModData(); } catch (e) { fail(e); } }
     else if (h === 'new') S.view = 'choose';
     else if (h === 'post' && S.form) S.view = 'form';
@@ -189,7 +200,8 @@
       '<button class="iconbtn ' + (S.view === 'profile' ? 'on' : '') + '" data-a="nav" data-h="#profile" aria-label="My profile" title="My profile">' + ICON.user + '<span class="lbl">Profile</span></button>' +
       '<button class="iconbtn" data-a="asksignout" aria-label="Sign out" title="Sign out">' + ICON.signout + '</button>' +
       '</div></div>' + signoutBar() + dbBanner() +
-      (S.view === 'browse' ? '<nav class="tabs" role="tablist" aria-label="Sections">' + SECTIONS.map((s) => '<button class="tab" role="tab" aria-selected="' + (S.tab === s.id) + '" data-a="nav" data-h="#' + s.id + '">' + s.name + '<span class="n">' + counts[s.id] + '</span></button>').join('') + '</nav>' : '') +
+      (S.view === 'browse' || S.view === 'calendar' ? '<nav class="tabs" role="tablist" aria-label="Sections">' + SECTIONS.map((s) => '<button class="tab" role="tab" aria-selected="' + (S.view === 'browse' && S.tab === s.id) + '" data-a="nav" data-h="#' + s.id + '"><span class="tl">' + s.name + '</span><span class="ts">' + (s.short || s.name) + '</span><span class="n">' + counts[s.id] + '</span></button>').join('') +
+        '<button class="tab" role="tab" aria-selected="' + (S.view === 'calendar') + '" data-a="nav" data-h="#whatson">What\'s on</button></nav>' : '') +
       '</div></header>';
   }
   const signoutBar = () => S.askSignout
@@ -440,6 +452,89 @@
       '</div></main>';
   }
 
+  /* ---------- club calendar ---------- */
+  const TZ = 'Australia/Melbourne';
+  const KINDS = [['bowls', 'Bowls'], ['social', 'Social'], ['club', 'Club'], ['comp', 'Comp']];
+  const kindName = (k) => (KINDS.find((x) => x[0] === k) || KINDS[2])[1];
+  const mfmt = new Intl.DateTimeFormat('en-AU', { timeZone: TZ, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', hourCycle: 'h23', weekday: 'short' });
+  const mp = (d) => { const o = {}; mfmt.formatToParts(d).forEach((x) => { o[x.type] = x.value; }); return { y: +o.year, m: +o.month, d: +o.day, h: +o.hour % 24, mi: +o.minute, dow: o.weekday.slice(0, 3) }; };
+  const dkey = (d) => { const p = mp(d); return p.y * 10000 + p.m * 100 + p.d; };
+  const dlabel = (d, withDow) => { const p = mp(d); return (withDow === false ? '' : p.dow + ' ') + p.d + ' ' + MON[p.m - 1]; };
+  const tlabel = (d) => { const p = mp(d); return (p.h % 12 || 12) + (p.mi ? ':' + String(p.mi).padStart(2, '0') : '') + (p.h < 12 ? 'am' : 'pm'); };
+  const lastDay = (e) => new Date(e.end.getTime() - 1);   // all-day ends are exclusive
+  function whenText(e) {
+    if (e.allDay) {
+      const a = dlabel(e.start), b = dlabel(lastDay(e));
+      return (a === b ? a : a + ' to ' + b) + ' · all day';
+    }
+    const same = dkey(e.start) === dkey(e.end);
+    return dlabel(e.start) + ', ' + tlabel(e.start) + (e.end > e.start ? (same ? ' to ' + tlabel(e.end) : ' to ' + dlabel(e.end) + ', ' + tlabel(e.end)) : '');
+  }
+  const linkify = (s) => esc(s).replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  function calStatus() {
+    const i = S.calInfo || {};
+    if (!i.calendar_synced_at) return 'The club calendar isn\'t connected yet.';
+    return 'From the club calendar · updated ' + ago(new Date(i.calendar_synced_at));
+  }
+  function evRow(e) {
+    const t = e.allDay ? 'All day' : tlabel(e.start);
+    return '<button class="ev" data-a="nav" data-h="#event-' + esc(e.id) + '"><span class="ev-t">' + t + (e.allDay && dkey(e.start) !== dkey(lastDay(e)) ? '<small>to ' + dlabel(lastDay(e), false) + '</small>' : '') + '</span>' +
+      '<span class="ev-b"><span class="ev-title"><i class="kdot k-' + esc(e.kind) + '" aria-hidden="true"></i>' + esc(e.title) + '</span><span class="meta">' + (e.where ? esc(e.where.split(',')[0]) + ' · ' : '') + kindName(e.kind) + '</span></span></button>';
+  }
+  function calendarView() {
+    if (!S.events) return '<main><div class="wrap"><div class="empty panel"><b>Loading what\'s on…</b></div></div></main>';
+    const f = S.calFilter, nowT = Date.now(), today = dkey(new Date());
+    const upto = nowT + S.calDays * 864e5;
+    const list = S.events.filter((e) => e.end.getTime() > nowT && (f === 'all' || e.kind === f));
+    const shown = list.filter((e) => e.start.getTime() <= upto);
+    const groups = new Map();
+    shown.forEach((e) => { const k = Math.max(dkey(e.start), today); if (!groups.has(k)) groups.set(k, { d: e.start.getTime() < nowT ? new Date() : e.start, items: [] }); groups.get(k).items.push(e); });
+    const tomorrow = dkey(new Date(nowT + 864e5));
+    const body = shown.length ? Array.from(groups.entries()).sort((a, b) => a[0] - b[0]).map(([k, g]) =>
+      '<section class="day' + (k === today ? ' today' : '') + '"><h2>' + (k === today ? 'Today · ' : k === tomorrow ? 'Tomorrow · ' : '') + dlabel(g.d) + '</h2>' + g.items.map(evRow).join('') + '</section>').join('')
+      : '<div class="empty"><b>' + (S.events.length ? 'Nothing coming up' + (f === 'all' ? '' : ' in ' + kindName(f)) : 'No events yet') + '</b><span>' + (S.events.length ? 'Try another filter.' : 'Events on the club calendar will show here.') + '</span></div>';
+    const more = list.length > shown.length;
+    const i = S.calInfo || {}, okStatus = !i.calendar_status || i.calendar_status === 'ok';
+    return '<main><div class="wrap">' +
+      '<div class="page-h"><div><h1>What\'s on</h1><p>' + esc(calStatus()) + '</p></div></div>' +
+      '<div class="chips" role="group" aria-label="Show" style="margin-bottom:14px">' + [['all', 'All']].concat(KINDS).map((k) => '<button class="chip" data-a="calf" data-k="' + k[0] + '" aria-pressed="' + (f === k[0]) + '">' + (k[0] !== 'all' ? '<i class="kdot k-' + k[0] + '" aria-hidden="true"></i>' : '') + k[1] + '</button>').join('') + '</div>' +
+      '<div class="panel agenda">' + body + '</div>' +
+      (more ? '<div style="text-align:center;margin-top:14px"><button class="btn" data-a="calmore">Show more</button></div>' : '') +
+      (isMod() ? '<div class="panel stack calmod" style="gap:8px;margin-top:22px"><h2 class="sec-h">Calendar connection</h2>' +
+        '<p class="note" style="margin:0">' + (i.calendar_name ? 'Reading <b>' + esc(i.calendar_name) + '</b>' : 'No calendar read yet') + (i.calendar_count ? ' · ' + esc(i.calendar_count) + ' events' : '') + (i.calendar_synced_at ? ' · last read ' + esc(ago(new Date(i.calendar_synced_at))) : '') + '. It updates every 30 minutes. Only moderators see this.</p>' +
+        (okStatus ? '' : '<div class="dbwarn" role="alert" style="margin:0"><b>Problem:</b> ' + esc(i.calendar_status) + '</div>') +
+        '<div class="erow"><button class="btn small" data-a="calsync"' + (S.busy ? ' disabled' : '') + '>Update now</button></div></div>' : '') +
+      '</div></main>';
+  }
+  function eventView() {
+    const e = (S.events || []).find((x) => x.id === S.evId);
+    const back = '<button class="back" data-a="nav" data-h="#whatson">' + ICON.back + 'Back to What\'s on</button>';
+    if (!e) return '<main><div class="wrap">' + back + '<div class="empty panel"><b>' + (S.events ? 'That event isn\'t on the calendar any more' : 'Loading…') + '</b></div></div></main>';
+    return '<main><div class="wrap" style="max-width:720px">' + back +
+      '<article class="panel stack evd"><span class="row" style="display:flex;gap:8px"><span class="tag"><i class="kdot k-' + esc(e.kind) + '" aria-hidden="true"></i>' + kindName(e.kind) + '</span></span>' +
+      '<h1 class="d-title">' + esc(e.title) + '</h1>' +
+      '<dl class="facts"><dt>When</dt><dd>' + esc(whenText(e)) + '</dd>' + (e.where ? '<dt>Where</dt><dd>' + esc(e.where) + ' <a class="maplink" href="https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(e.where) + '" target="_blank" rel="noopener">Map</a></dd>' : '') + '</dl>' +
+      (e.details ? '<p class="evdesc">' + linkify(e.details) + '</p>' : '') +
+      '<div class="erow"><button class="btn primary" data-a="addcal">' + ICON.plus + 'Add to my calendar</button></div></article></div></main>';
+  }
+  function addToCalendar(e) {
+    const ic = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
+    const z = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+    const dd = (d) => { const p = mp(d); return p.y + String(p.m).padStart(2, '0') + String(p.d).padStart(2, '0'); };
+    const fold = (l) => { const out = []; while (l.length > 74) { out.push(l.slice(0, 74)); l = ' ' + l.slice(74); } out.push(l); return out.join('\r\n'); };
+    const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Thornbury Bowls Club//The Tram Depot//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
+      'UID:' + e.uid.replace(/@.*/, '') + '-' + z(e.start) + '@depot.thornburybowls.com.au', 'DTSTAMP:' + z(new Date()),
+      e.allDay ? 'DTSTART;VALUE=DATE:' + dd(e.start) : 'DTSTART:' + z(e.start),
+      e.allDay ? 'DTEND;VALUE=DATE:' + dd(e.end) : 'DTEND:' + z(e.end > e.start ? e.end : new Date(e.start.getTime() + 36e5)),
+      'SUMMARY:' + ic(e.title)].concat(e.where ? ['LOCATION:' + ic(e.where)] : [], e.details ? ['DESCRIPTION:' + ic(e.details)] : [], ['END:VEVENT', 'END:VCALENDAR']);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lines.map(fold).join('\r\n') + '\r\n'], { type: 'text/calendar;charset=utf-8' }));
+    a.download = e.title.replace(/[^A-Za-z0-9 -]+/g, '').trim().replace(/\s+/g, '-').slice(0, 40) + '.ics';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('Calendar file downloaded. Open it to add the event.');
+  }
+
   function profileView() {
     const me = S.me, busy = S.busy ? ' disabled' : '';
     return '<main><div class="wrap"><button class="back" data-a="home">' + ICON.back + 'Back to browsing</button>' +
@@ -560,7 +655,7 @@
     if (S.loadErr) { app.innerHTML = '<div class="signin"><div class="wrap"><div class="sbox"><div class="scard"><h1>The Depot couldn\'t load</h1><p>' + esc(S.loadErr) + '</p><button class="btn primary" data-a="reload">Try again</button></div></div></div></div>'; return; }
     if (!S.me) { app.innerHTML = signinView(); return; }
     if (!S.me.active) { app.innerHTML = notMemberView(); return; }
-    const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView, profile: profileView, whatsnew: whatsNewView }[S.view] || browseView;
+    const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView, profile: profileView, whatsnew: whatsNewView, calendar: calendarView, event: eventView }[S.view] || browseView;
     const active = document.activeElement && document.activeElement.id;
     const pos = active && document.activeElement.selectionStart;
     app.innerHTML = header() + v() + versionLine() + viewerHTML();
@@ -685,6 +780,10 @@
     switch (a) {
       case 'home': nav('#' + S.tab); break;
       case 'nav': nav(b.dataset.h); break;
+      case 'calf': S.calFilter = b.dataset.k; render(); break;
+      case 'calmore': S.calDays += 60; render(); break;
+      case 'addcal': { const ev = (S.events || []).find((x) => x.id === S.evId); if (ev) addToCalendar(ev); } break;
+      case 'calsync': await act(() => db.calendarSyncNow(), 'Asked Google for the latest. Changes show within a couple of minutes.'); break;
       case 'reload': location.reload(); break;
       case 'type': S.filters.market.type = b.dataset.t; render(); break;
       case 'cat': S.filters[S.tab].cat = b.dataset.c; render(); break;
