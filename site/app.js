@@ -10,6 +10,8 @@
 
   /* ---------- icons and placeholder artwork ---------- */
   const ICON = {
+    cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+    trophy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 21h8"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
     expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
@@ -69,7 +71,8 @@
     signStep: 'email', signEmail: '', signErr: '', busy: false, reporting: null, reported: null,
     modTab: 'reports', csv: '', csvMsg: '', csvRows: null, csvPreview: null, nm: { name: '', email: '' }, nmErr: '', ms: '', rmConfirm: null,
     listings: [], urls: {}, members: [], reports: [], loadErr: '', dbVersion: undefined,
-    events: null, eventsAt: 0, calInfo: {}, calFilter: 'all', calDays: 42, evId: null
+    events: null, eventsAt: 0, calInfo: {}, calFilter: 'all', calDays: 42, evId: null,
+    comps: null, compsAt: 0, compId: null, matchId: null, compTab: 'draw', compEdit: null, mlog: null, dir: null, nc: null, hq: '', hcText: '', hcPreview: null
   };
   try { S.sort = JSON.parse(localStorage.getItem('depot-sort') || '{}') || {}; } catch (e) { S.sort = {}; }
   try { S.signEmail = localStorage.getItem('depot-email') || ''; } catch (e) { /* private mode */ }
@@ -174,6 +177,16 @@
     } else if (h === 'mine') S.view = 'mine';
     else if (h === 'profile') S.view = 'profile';
     else if (h === 'whatsnew') S.view = 'whatsnew';
+    else if (h === 'comps' || h === 'handicaps' || h.startsWith('comp-') || h.startsWith('match-')) {
+      if (h === 'comps') S.view = 'comps';
+      else if (h === 'comp-new') { S.view = 'compnew'; if (!S.nc) S.nc = newCompState(); if (isConv() && !S.dir) { render(); await loadDir(); } }
+      else if (h === 'handicaps') { S.view = 'handicaps'; S.hcPreview = null; if (isConv()) { render(); await loadDir(); } }
+      else if (h.startsWith('comp-')) { if (S.compId !== h.slice(5)) S.compTab = 'draw'; S.view = 'comp'; S.compId = h.slice(5); S.compEdit = null; }
+      else { S.view = 'match'; S.matchId = h.slice(6); S.mlog = null; }
+      if (!S.comps) render();
+      await loadComps();
+      if (S.view === 'match' && isConv()) { try { S.mlog = await db.compLog(S.matchId); } catch (e) { S.mlog = null; } }
+    }
     else if (h === 'whatson' || h.startsWith('event-')) {
       S.view = h === 'whatson' ? 'calendar' : 'event'; S.evId = h === 'whatson' ? null : h.slice(6);
       if (!S.events || Date.now() - S.eventsAt > 5 * 60e3) { render(); await loadEvents(); }
@@ -196,13 +209,20 @@
       '<button class="brand" data-a="home" aria-label="The Tram Depot home"><img class="crest" src="' + CREST + '" alt="Thornbury Bowls Club crest"><span style="min-width:0"><span class="sign">The Tram Depot</span><span class="sign-sub">Thornbury Bowls Club Marketplace</span></span></button>' +
       '<div class="who">' +
       (isMod() ? '<button class="iconbtn ' + (S.view === 'mod' ? 'on' : '') + '" data-a="nav" data-h="#mod">' + ICON.shield + '<span class="lbl">Moderate</span>' + (S.reports.length ? '<span class="badge">' + S.reports.length + '</span>' : '') + '</button>' : '') +
-      '<button class="iconbtn ' + (S.view === 'mine' ? 'on' : '') + '" data-a="nav" data-h="#mine" aria-label="My listings' + (ta ? ', ' + ta + ' questions to answer' : '') + '">' + ICON.list + '<span class="lbl">My listings</span>' + (ta ? '<span class="badge">' + ta + '</span>' : '') + '</button>' +
-      '<button class="iconbtn ' + (S.view === 'profile' ? 'on' : '') + '" data-a="nav" data-h="#profile" aria-label="My profile" title="My profile">' + ICON.user + '<span class="lbl">Profile</span></button>' +
+      '<button class="iconbtn navdup ' + (S.view === 'mine' ? 'on' : '') + '" data-a="nav" data-h="#mine" aria-label="My listings' + (ta ? ', ' + ta + ' questions to answer' : '') + '">' + ICON.list + '<span class="lbl">My listings</span>' + (ta ? '<span class="badge">' + ta + '</span>' : '') + '</button>' +
+      '<button class="iconbtn navdup ' + (S.view === 'profile' ? 'on' : '') + '" data-a="nav" data-h="#profile" aria-label="My profile" title="My profile">' + ICON.user + '<span class="lbl">Profile</span></button>' +
       '<button class="iconbtn" data-a="asksignout" aria-label="Sign out" title="Sign out">' + ICON.signout + '</button>' +
       '</div></div>' + signoutBar() + dbBanner() +
-      (S.view === 'browse' || S.view === 'calendar' ? '<nav class="tabs" role="tablist" aria-label="Sections">' + SECTIONS.map((s) => '<button class="tab" role="tab" aria-selected="' + (S.view === 'browse' && S.tab === s.id) + '" data-a="nav" data-h="#' + s.id + '"><span class="tl">' + s.name + '</span><span class="ts">' + (s.short || s.name) + '</span><span class="n">' + counts[s.id] + '</span></button>').join('') +
-        '<button class="tab" role="tab" aria-selected="' + (S.view === 'calendar') + '" data-a="nav" data-h="#whatson">What\'s on</button></nav>' : '') +
+      (S.view === 'browse' || S.view === 'calendar' || COMPV.includes(S.view) ? '<nav class="tabs' + (S.view === 'browse' ? '' : ' hubonly') + '" role="tablist" aria-label="Sections">' + SECTIONS.map((s) => '<button class="tab" role="tab" aria-selected="' + (S.view === 'browse' && S.tab === s.id) + '" data-a="nav" data-h="#' + s.id + '"><span class="tl">' + s.name + '</span><span class="ts">' + (s.short || s.name) + '</span><span class="n">' + counts[s.id] + '</span></button>').join('') +
+        '<button class="tab hub" role="tab" aria-selected="' + (S.view === 'calendar') + '" data-a="nav" data-h="#whatson">What\'s on</button><button class="tab hub" role="tab" aria-selected="' + COMPV.includes(S.view) + '" data-a="nav" data-h="#comps">Comps</button></nav>' : '') +
       '</div></header>';
+  }
+  const COMPV = ['comps', 'comp', 'match', 'compnew', 'handicaps'];
+  function bottomNav() {
+    const ta = toAnswer().length, v = S.view;
+    const items = [['#' + S.tab, 'Market', 'tag', v === 'browse' || v === 'detail' || v === 'choose' || v === 'form'], ['#whatson', 'What\'s on', 'cal', v === 'calendar' || v === 'event'],
+      ['#comps', 'Comps', 'trophy', COMPV.includes(v)], ['#mine', 'My listings', 'list', v === 'mine', ta], ['#profile', 'Me', 'user', v === 'profile' || v === 'whatsnew']];
+    return '<nav class="bnav" aria-label="Main">' + items.map((x) => '<button data-a="nav" data-h="' + x[0] + '"' + (x[3] ? ' aria-current="page"' : '') + '>' + ICON[x[2]] + '<span>' + x[1] + '</span>' + (x[4] ? '<span class="badge">' + x[4] + '</span>' : '') + '</button>').join('') + '</nav>';
   }
   const signoutBar = () => S.askSignout
     ? '<div class="signout-bar" role="alert"><span>Sign out of the Depot? You\'ll need a new email code to sign back in.</span><span class="erow"><button class="btn small primary" data-a="signout" id="so-yes">Sign out</button><button class="btn small" data-a="nosignout">Cancel</button></span></div>'
@@ -431,7 +451,7 @@
           ? '<tr><td colspan="5" style="white-space:normal"><div class="confirm">Remove ' + esc(m.name) + '? They won\'t be able to sign in. Their listings stay up until they expire.<button class="btn small danger" data-a="rmmember" data-id="' + m.id + '"' + busy + '>Remove</button><button class="btn small" data-a="normmember">Cancel</button></div></td></tr>'
           : S.nickConfirm === m.id
           ? '<tr><td colspan="5" style="white-space:normal"><div class="confirm">Clear ' + esc(m.name) + '\'s nickname "' + esc(m.nickname) + '"? Their posts will show their usual name.<button class="btn small danger" data-a="clearmembernick" data-id="' + m.id + '"' + busy + '>Clear nickname</button><button class="btn small" data-a="nonick">Cancel</button></div></td></tr>'
-          : '<tr><td>' + esc(m.name) + (m.nickname ? '<div class="note">Nickname: ' + esc(m.nickname) + '</div>' : '') + '</td><td>' + esc(m.email) + '</td><td>' + (m.role === 'moderator' ? '<span class="tag warn">Moderator</span>' : !m.active ? '<span class="tag bad">Removed</span>' : '<span class="tag ok">Member</span>') + '</td><td>' + (counts[m.id] || 0) + '</td><td><span class="erow">' + (m.nickname ? '<button class="btn small" data-a="asknick" data-id="' + m.id + '">Clear nickname</button>' : '') + (m.role === 'moderator' ? '' : !m.active ? '<button class="btn small" data-a="restoremember" data-id="' + m.id + '"' + busy + '>Restore</button>' : '<button class="btn small danger" data-a="askrmmember" data-id="' + m.id + '">Remove</button>') + '</span></td></tr>').join('') +
+          : '<tr><td>' + esc(m.name) + (m.nickname ? '<div class="note">Nickname: ' + esc(m.nickname) + '</div>' : '') + '</td><td>' + esc(m.email) + '</td><td>' + (m.role === 'moderator' ? '<span class="tag warn">Moderator</span>' : m.role === 'convenor' && m.active ? '<span class="tag">Convenor</span>' : !m.active ? '<span class="tag bad">Removed</span>' : '<span class="tag ok">Member</span>') + '</td><td>' + (counts[m.id] || 0) + '</td><td><span class="erow"><select class="rolesel" data-role="' + m.id + '" aria-label="Role for ' + esc(m.name) + '"' + (m.active ? '' : ' disabled') + '>' + [['member', 'Member'], ['convenor', 'Convenor'], ['moderator', 'Moderator']].map((r) => '<option value="' + r[0] + '"' + (m.role === r[0] ? ' selected' : '') + '>' + r[1] + '</option>').join('') + '</select>' + (m.nickname ? '<button class="btn small" data-a="asknick" data-id="' + m.id + '">Clear nickname</button>' : '') + (m.role === 'moderator' ? '' : !m.active ? '<button class="btn small" data-a="restoremember" data-id="' + m.id + '"' + busy + '>Restore</button>' : '<button class="btn small danger" data-a="askrmmember" data-id="' + m.id + '">Remove</button>') + '</span></td></tr>').join('') +
         (rows.length ? '' : '<tr><td colspan="5" style="white-space:normal" class="note">No members match.</td></tr>') +
         '</tbody></table></div>' +
         '<div class="panel stack" style="gap:10px"><h2 class="sec-h">Bulk update from a CSV</h2><p class="note" style="margin:0">For the yearly membership update. Paste or upload a CSV with each member\'s name and email. Members not in the file lose access (moderators are never removed). You\'ll see a preview before anything changes.</p>' +
@@ -450,6 +470,322 @@
       '<div class="panel stack export" style="gap:10px;margin-top:22px"><h2 class="sec-h">Download a copy</h2><p class="note" style="margin:0">Spreadsheet files (CSV) of everything in the Depot, for a quick backup before a big change such as the yearly member update. They hold members\' emails, so keep them private.</p>' +
       '<div class="erow" style="gap:8px"><button class="btn small" data-a="export" data-t="members">Members</button><button class="btn small" data-a="export" data-t="listings">Listings</button><button class="btn small" data-a="export" data-t="questions">Questions and answers</button></div></div>' +
       '</div></main>';
+  }
+
+  /* ---------- club competitions ---------- */
+  const isConv = () => !!(S.me && (S.me.role === 'convenor' || S.me.role === 'moderator'));
+  const DISC = { singles: 'Singles', pairs: 'Pairs', triples: 'Triples', fours: 'Fours' };
+  const TEAM = { singles: 1, pairs: 2, triples: 3, fours: 4 };
+  const todayIso = () => { const p = mp(new Date()); return p.y + '-' + String(p.m).padStart(2, '0') + '-' + String(p.d).padStart(2, '0'); };
+  const isoAdd = (iso, days) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
+  const pbLabel = (iso) => { if (!iso) return ''; const d = new Date(iso + 'T12:00:00'); return DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()]; };
+  const daysTo = (iso) => Math.round((new Date(iso + 'T12:00:00Z') - new Date(todayIso() + 'T12:00:00Z')) / 864e5);
+  const compById = (id) => (S.comps || []).find((c) => c.id === id);
+  const matchById = (id) => { for (const c of S.comps || []) { const m = c.matches.find((x) => x.id === id); if (m) return { c, m }; } return null; };
+  const entryOf = (c, id) => c.entries.find((e) => e.id === id);
+  const playBy = (c, m) => m.playBy || ((c.roundList.find((r) => r.no === m.round) || {}).playBy || '');
+  const roundName = (c, r) => (c.roundList.find((x) => x.no === r) || { name: 'Round ' + r }).name;
+  const isMine = (c, entryId) => { const e = entryOf(c, entryId); return !!(e && S.me && e.playerIds.includes(S.me.id)); };
+  const hcText = (h) => h == null ? '' : '<span class="hc" title="Handicap">(' + h + ')</span>';
+  function entryHTML(c, id, withHc) {
+    const e = entryOf(c, id);
+    if (!e) return '<span class="tbd">To be decided</span>';
+    return e.names.map((n, i) => esc(n) + (withHc !== false ? hcText(e.handicaps[i]) : '')).join(' <span class="amp">&amp;</span> ');
+  }
+  const entryText = (c, id) => { const e = entryOf(c, id); return e ? e.names.join(' & ') : 'To be decided'; };
+  function mStatus(c, m) {
+    if (m.bye) return { k: 'bye', t: 'Bye' };
+    if (m.winner) return { k: 'done', t: m.walkover ? 'Walkover' : 'Played' };
+    if (!m.a || !m.b) return { k: 'wait', t: 'Waiting for earlier match' };
+    const pb = playBy(c, m);
+    if (pb && daysTo(pb) < 0) return { k: 'over', t: 'Overdue · play by ' + pbLabel(pb) };
+    return { k: 'open', t: pb ? 'Play by ' + pbLabel(pb) : 'Not played yet' };
+  }
+  const statusTag = (s) => '<span class="tag ' + ({ done: 'ok', over: 'bad', open: 'warn', bye: '', wait: '' }[s.k]) + '">' + esc(s.t) + '</span>';
+  function compProgress(c) {
+    const real = c.matches.filter((m) => !m.bye);
+    const done = real.filter((m) => m.winner).length;
+    const open = c.matches.filter((m) => !m.winner && !m.bye);
+    const cur = open.length ? Math.min.apply(null, open.map((m) => m.round)) : c.rounds;
+    return { done, total: real.length, cur };
+  }
+  async function loadComps(force) {
+    if (!force && S.comps && Date.now() - S.compsAt < 60e3) return;
+    try { S.comps = await db.comps(); S.compsAt = Date.now(); } catch (e) { if (!S.comps) S.comps = []; fail(e); }
+  }
+  async function loadDir() { try { S.dir = await db.memberDirectory(); } catch (e) { S.dir = []; fail(e); } }
+  async function compAct(fn, okMsg) {
+    if (S.busy) return false;
+    S.busy = true; render();
+    let ok = false;
+    try { await fn(); await loadComps(true); if (okMsg) toast(okMsg); ok = true; } catch (e) { fail(e); }
+    finally { S.busy = false; render(); }
+    return ok;
+  }
+
+  function compCard(c) {
+    const p = compProgress(c), pct = p.total ? Math.round(p.done / p.total * 100) : 0;
+    const youIn = c.entries.some((e) => S.me && e.playerIds.includes(S.me.id));
+    const rp = (c.roundList.find((r) => r.no === p.cur) || {}).playBy;
+    return '<button class="panel compcard" data-a="nav" data-h="#comp-' + c.id + '">' +
+      '<span class="erow" style="gap:6px"><span class="tag">' + DISC[c.discipline] + '</span>' + (c.handicapped ? '<span class="tag">Handicap</span>' : '') + (youIn ? '<span class="tag warn">You\'re in</span>' : '') + (c.status === 'finished' ? '<span class="tag ok">Finished</span>' : '') + '</span>' +
+      '<span class="cc-name">' + esc(c.name) + '</span>' +
+      (c.status === 'finished'
+        ? '<span>Winner: <b>' + esc(entryText(c, c.winner)) + '</b></span>'
+        : '<span><b>' + esc(roundName(c, p.cur)) + '</b>' + (rp ? ' · play by ' + pbLabel(rp) : '') + '</span><span class="bar" aria-label="' + pct + '% of matches played"><span style="width:' + pct + '%"></span></span><span class="meta">' + p.done + ' of ' + p.total + ' matches played · ' + c.entries.length + ' entries</span>') +
+      '</button>';
+  }
+  function myMatchRows() {
+    const out = [];
+    (S.comps || []).filter((c) => c.status === 'running').forEach((c) => c.matches.forEach((m) => {
+      if (m.winner || m.bye || !(isMine(c, m.a) || isMine(c, m.b))) return;
+      const opp = isMine(c, m.a) ? m.b : m.a, st = mStatus(c, m);
+      out.push('<button class="mrow" data-a="nav" data-h="#match-' + m.id + '"><span><b>' + esc(c.name) + '</b> · ' + esc(roundName(c, m.round)) + '<br><span class="meta">v ' + (opp ? esc(entryText(c, opp)) : 'winner of an earlier match') + '</span></span>' + statusTag(st) + '</button>');
+    }));
+    return out;
+  }
+  function overdueRows() {
+    const out = [];
+    (S.comps || []).filter((c) => c.status === 'running').forEach((c) => c.matches.forEach((m) => {
+      if (mStatus(c, m).k !== 'over') return;
+      out.push('<button class="mrow" data-a="nav" data-h="#match-' + m.id + '"><span><b>' + esc(entryText(c, m.a)) + ' v ' + esc(entryText(c, m.b)) + '</b><br><span class="meta">' + esc(c.name) + ' · ' + esc(roundName(c, m.round)) + '</span></span><span class="tag bad">' + (-daysTo(playBy(c, m))) + ' days over</span></button>');
+    }));
+    return out;
+  }
+  function compsView() {
+    if (!S.comps) return '<main><div class="wrap"><div class="empty panel"><b>Loading competitions…</b></div></div></main>';
+    const running = S.comps.filter((c) => c.status === 'running'), done = S.comps.filter((c) => c.status === 'finished');
+    const mine = myMatchRows(), over = isConv() ? overdueRows() : [];
+    return '<main><div class="wrap">' +
+      '<div class="page-h"><div><h1>Club competitions</h1><p>Draws, play-by dates and results.</p></div>' +
+      (isConv() ? '<div class="erow" style="gap:8px"><button class="btn small" data-a="nav" data-h="#handicaps">Handicaps</button><button class="btn small primary" data-a="nav" data-h="#comp-new">' + ICON.plus + 'New competition</button></div>' : '') + '</div>' +
+      (mine.length ? '<section class="stack" style="gap:8px;margin-bottom:22px"><h2 class="sec-h">Your matches</h2><div class="panel mlist">' + mine.join('') + '</div></section>' : '') +
+      (over.length ? '<section class="stack" style="gap:8px;margin-bottom:22px"><h2 class="sec-h">Overdue matches</h2><div class="panel mlist">' + over.join('') + '</div><p class="note" style="margin:0">Only convenors see this. Open a match to extend its play-by date or award a walkover.</p></section>' : '') +
+      '<section class="stack" style="gap:8px"><h2 class="sec-h">In progress</h2>' + (running.length ? '<div class="compgrid">' + running.map(compCard).join('') + '</div>' : '<div class="empty panel"><b>No competitions running</b>' + (isConv() ? '<span>Set one up with New competition.</span>' : '<span>Draws appear here once the convenor sets them up.</span>') + '</div>') + '</section>' +
+      (done.length ? '<section class="stack" style="gap:8px;margin-top:22px"><h2 class="sec-h">Finished</h2><div class="compgrid">' + done.map(compCard).join('') + '</div></section>' : '') +
+      '</div></main>';
+  }
+
+  function matchBox(c, m) {
+    const s = m.winner && !m.bye, wa = m.winner && m.winner === m.a, me = isMine(c, m.a) || isMine(c, m.b), st = mStatus(c, m);
+    const side = (id, sc, win) => '<span class="p' + (s ? (win ? ' win' : ' lose') : '') + '"><span class="pn">' + entryHTML(c, id) + '</span><b>' + (s && !m.walkover && sc != null ? sc : '') + '</b></span>';
+    return '<button class="m' + (me ? ' me' : '') + '" data-a="nav" data-h="#match-' + m.id + '">' + side(m.a, m.scoreA, wa) +
+      (m.bye ? '<span class="p bye"><span class="pn">Bye</span></span>' : side(m.b, m.scoreB, m.winner && !wa)) +
+      '<span class="st st-' + st.k + '">' + esc(st.k === 'done' && m.walkover ? 'Walkover' : st.t) + '</span></button>';
+  }
+  function compView() {
+    const c = compById(S.compId);
+    const back = '<button class="back" data-a="nav" data-h="#comps">' + ICON.back + 'All competitions</button>';
+    if (!c) return '<main><div class="wrap">' + back + '<div class="empty panel"><b>' + (S.comps ? 'That competition isn\'t here any more' : 'Loading…') + '</b></div></div></main>';
+    const t = S.compTab, p = compProgress(c), busy = S.busy ? ' disabled' : '';
+    let body = '';
+    if (t === 'draw') {
+      body = '<div class="draw" tabindex="0" aria-label="The draw. Scrolls sideways."><div class="bracket" style="grid-template-columns:repeat(' + c.rounds + ',minmax(200px,1fr));min-width:' + (c.rounds * 214) + 'px">' +
+        c.roundList.map((r) => '<div class="rcol"><h3>' + esc(r.name) + (r.playBy ? '<small>Play by ' + pbLabel(r.playBy) + '</small>' : '') + '</h3>' + c.matches.filter((m) => m.round === r.no).map((m) => matchBox(c, m)).join('') + '</div>').join('') +
+        '</div></div><p class="note">' + (c.handicapped || c.entries.some((e) => e.handicaps.some((h) => h != null)) ? 'Handicaps are in brackets. ' : '') + 'Tap a match for details. Your matches are outlined in orange.</p>';
+    } else if (t === 'matches') {
+      body = c.roundList.map((r) => '<section class="stack" style="gap:6px;margin-bottom:16px"><h3 class="rh">' + esc(r.name) + (r.playBy ? ' <span class="meta">· play by ' + pbLabel(r.playBy) + '</span>' : '') + '</h3><div class="panel mlist">' +
+        c.matches.filter((m) => m.round === r.no).map((m) => '<button class="mrow" data-a="nav" data-h="#match-' + m.id + '"><span>' + entryHTML(c, m.a) + ' <span class="meta">v</span> ' + (m.bye ? 'Bye' : entryHTML(c, m.b)) +
+          (m.winner && !m.bye ? '<br><span class="meta">' + (m.walkover ? 'Walkover to ' + esc(entryText(c, m.winner)) : esc(m.scoreA + ' – ' + m.scoreB)) + '</span>' : '') + '</span>' + statusTag(mStatus(c, m)) + '</button>').join('') + '</div></section>').join('');
+    } else {
+      body = '<div class="panel stack" style="gap:12px"><p class="note" style="margin:0">Each round must be played by its date. Players are emailed when their match is drawn, 7 days before and 2 days before.</p>' +
+        c.roundList.map((r) => '<div class="pbrow"><span><b>' + esc(r.name) + '</b><br><span class="meta">' + (r.no < p.cur ? 'Finished' : r.no === p.cur && c.status === 'running' ? 'In progress' : c.status === 'finished' ? 'Finished' : 'Not started') + '</span></span>' +
+          (isConv() ? '<span class="erow" style="gap:6px"><input type="date" id="pb-' + r.no + '" value="' + esc(r.playBy) + '" aria-label="Play by date for ' + esc(r.name) + '"><button class="btn small" data-a="savepb" data-r="' + r.no + '"' + busy + '>Save</button></span>' : '<span class="tag' + (r.no === p.cur ? ' warn' : '') + '">' + (r.playBy ? 'Play by ' + pbLabel(r.playBy) : 'No date yet') + '</span>') + '</div>').join('') +
+        (isConv() ? '<div class="erow" style="gap:8px;border-top:1px solid var(--line);padding-top:12px"><span>Set every round</span><select id="pbweeks" aria-label="Weeks between rounds"><option value="1">1 week</option><option value="2" selected>2 weeks</option><option value="3">3 weeks</option><option value="4">4 weeks</option></select><span>apart, starting from the first round\'s date</span><button class="btn small" data-a="pbspread"' + busy + '>Apply</button></div>' : '') + '</div>';
+    }
+    const ed = S.compEdit;
+    return '<main><div class="wrap">' + back +
+      '<div class="page-h"><div><h1>' + esc(c.name) + '</h1><p>' + DISC[c.discipline] + ' knockout · ' + c.entries.length + ' entries' + (c.season ? ' · ' + esc(c.season) : '') + (c.status === 'running' ? ' · ' + esc(roundName(c, p.cur)) + ' · ' + p.done + ' of ' + p.total + ' played' : '') + '</p></div>' +
+      (isConv() ? '<div class="erow" style="gap:8px"><button class="btn small" data-a="compedit">Edit</button><button class="btn small danger" data-a="askcompdel">Delete</button></div>' : '') + '</div>' +
+      (S.confirm && S.confirm.id === c.id ? '<div class="confirm" style="margin-bottom:12px">Delete ' + esc(c.name) + ' and all its results? This can\'t be undone.<button class="btn small danger" data-a="compdel"' + busy + '>Delete</button><button class="btn small" data-a="nodel">Keep it</button></div>' : '') +
+      (ed ? '<form class="panel stack" data-f="compedit" style="gap:10px;margin-bottom:14px"><div class="field"><label for="ce-name">Name</label><input type="text" id="ce-name" maxlength="80" value="' + esc(ed.name) + '"></div><div class="field"><label for="ce-notes">Notes for players <span class="opt">(optional)</span></label><textarea id="ce-notes" maxlength="1000">' + esc(ed.notes) + '</textarea></div><label class="check"><input type="checkbox" id="ce-emails"' + (ed.emailsOn ? ' checked' : '') + '> Email players about their matches</label><div class="erow" style="gap:8px"><button class="btn small primary"' + busy + '>Save</button><button type="button" class="btn small" data-a="compeditcancel">Cancel</button></div></form>' : '') +
+      (c.status === 'finished' ? '<div class="soldnote winnote" role="status">🏆 <b>Winner: ' + esc(entryText(c, c.winner)) + '</b><br>Runner-up: ' + esc(entryText(c, c.runnerUp)) + '</div>' : '') +
+      (c.notes ? '<p class="compnotes">' + linkify(c.notes) + '</p>' : '') +
+      (isConv() && !c.emailsOn ? '<p class="note">Emails to players are off for this competition.</p>' : '') +
+      '<div class="ctabs seg" role="tablist" aria-label="Competition views">' + [['draw', 'Draw'], ['matches', 'Matches'], ['dates', 'Play-by dates']].map((x) => '<button role="tab" aria-selected="' + (t === x[0]) + '" aria-pressed="' + (t === x[0]) + '" data-a="comptab" data-t="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>' +
+      body + '</div></main>';
+  }
+
+  function matchView() {
+    const f = matchById(S.matchId);
+    if (!f) return '<main><div class="wrap"><button class="back" data-a="nav" data-h="#comps">' + ICON.back + 'All competitions</button><div class="empty panel"><b>' + (S.comps ? 'That match isn\'t here any more' : 'Loading…') + '</b></div></div></main>';
+    const c = f.c, m = f.m, st = mStatus(c, m), mine = isMine(c, m.a) || isMine(c, m.b), conv = isConv(), busy = S.busy ? ' disabled' : '';
+    const side = (id) => { const e = entryOf(c, id); if (!e) return '<span class="pl tbd">To be decided</span>'; return '<span class="pl">' + e.names.map((n, i) => '<span>' + esc(n) + (e.handicaps[i] != null ? '<small>Handicap ' + e.handicaps[i] + '</small>' : '') + '</span>').join('') + '</span>'; };
+    const canEnter = !m.bye && m.a && m.b && ((mine && !m.winner) || conv);
+    const pb = playBy(c, m);
+    let form = '';
+    if (canEnter) {
+      form = '<form class="panel stack" data-f="result" style="gap:12px"><h2 class="sec-h">' + (m.winner ? 'Correct the result' : 'Enter the result') + '</h2>' +
+        (m.winner ? '<p class="note" style="margin:0">Both sides are emailed about the change, and it\'s logged.</p>' : '<p class="note" style="margin:0">Enter the final score. ' + (conv ? '' : 'Once saved it\'s final; only the convenor can change it, so check it first.') + '</p>') +
+        '<div class="two"><div class="field"><label for="rs-a">' + esc(entryText(c, m.a)) + '</label><input type="number" inputmode="numeric" min="0" max="999" id="rs-a" value="' + (m.scoreA != null ? m.scoreA : '') + '"></div>' +
+        '<div class="field"><label for="rs-b">' + esc(entryText(c, m.b)) + '</label><input type="number" inputmode="numeric" min="0" max="999" id="rs-b" value="' + (m.scoreB != null ? m.scoreB : '') + '"></div></div>' +
+        (S.errs.result ? '<span class="err" role="alert">' + esc(S.errs.result) + '</span>' : '') +
+        '<div class="erow"><button class="btn primary"' + busy + '>' + (m.winner ? 'Save correction' : 'Save result') + '</button></div></form>' +
+        (conv ? '<div class="panel stack" style="gap:10px"><h2 class="sec-h">Walkover</h2><p class="note" style="margin:0">If a match can\'t be played, choose who goes through. No score is recorded.</p><div class="erow" style="gap:8px"><select id="wo" aria-label="Who goes through"><option value="' + m.a + '">' + esc(entryText(c, m.a)) + '</option><option value="' + m.b + '">' + esc(entryText(c, m.b)) + '</option></select><button class="btn small" data-a="walkover"' + busy + '>Award walkover</button></div></div>' : '');
+    }
+    const ext = conv && !m.winner && !m.bye ? '<div class="panel stack" style="gap:10px"><h2 class="sec-h">Play-by date for this match</h2><p class="note" style="margin:0">The round is due ' + esc(pbLabel((c.roundList.find((r) => r.no === m.round) || {}).playBy) || 'with no date set') + '. Give this match more time if needed.</p><div class="erow" style="gap:8px"><input type="date" id="ext" value="' + esc(m.playBy) + '" aria-label="Play by date for this match"><button class="btn small" data-a="mextend"' + busy + '>Save</button>' + (m.playBy ? '<button class="btn small" data-a="munextend"' + busy + '>Use the round\'s date</button>' : '') + '</div></div>' : '';
+    const log = conv && S.mlog && S.mlog.length ? '<div class="panel stack" style="gap:6px"><h2 class="sec-h">Changes</h2>' + S.mlog.map((l) => '<p class="note" style="margin:0"><b>' + esc(l.by) + '</b>, ' + esc(ago(l.at)) + ': ' + esc(l.before) + ' → ' + esc(l.after) + '</p>').join('') + '</div>' : '';
+    return '<main><div class="wrap" style="max-width:760px"><button class="back" data-a="nav" data-h="#comp-' + c.id + '">' + ICON.back + esc(c.name) + '</button>' +
+      '<article class="panel stack matchcard"><span class="erow" style="gap:6px"><span class="tag">' + esc(roundName(c, m.round)) + '</span>' + statusTag(st) + (m.playBy && !m.winner ? '<span class="tag">Extended</span>' : '') + '</span>' +
+      '<div class="vs">' + side(m.a) + '<span class="x">v</span>' + (m.bye ? '<span class="pl">Bye</span>' : side(m.b)) + '</div>' +
+      (m.winner && !m.bye ? '<p class="score">' + (m.walkover ? 'Walkover to ' + esc(entryText(c, m.winner)) : esc(m.scoreA + ' – ' + m.scoreB)) + '</p><p class="note" style="text-align:center;margin:0">' + esc(entryText(c, m.winner)) + ' ' + (m.round === c.rounds ? 'won the final' : 'go' + (entryOf(c, m.winner).names.length > 1 ? '' : 'es') + ' through to the ' + esc(roundName(c, m.round + 1).toLowerCase())) + (m.resultBy ? '. Entered by ' + esc(m.resultBy) : '') + (m.resultBy && /\.$/.test(m.resultBy) ? '' : '.') + '</p>' : '') +
+      (m.bye ? '<p class="note" style="text-align:center;margin:0">' + esc(entryText(c, m.a)) + ' go' + (entryOf(c, m.a).names.length > 1 ? '' : 'es') + ' straight through.</p>' : '') +
+      (!m.winner && !m.bye && m.a && m.b && mine && pb ? '<p class="note" style="text-align:center;margin:0">Arrange a time with your opponent' + (pb ? ' and play by <b>' + pbLabel(pb) + '</b>' : '') + '. Either of you can enter the result.</p>' : '') +
+      ((!m.a || !m.b) && !m.bye ? '<p class="note" style="text-align:center;margin:0">Waiting for an earlier match.</p>' : '') +
+      '</article>' + form + ext + log + '</div></main>';
+  }
+
+  /* --- names typed or pasted by a convenor → members --- */
+  const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  function lev(a, b) {
+    if (a === b) return 0; if (!a.length) return b.length; if (!b.length) return a.length;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) { const cur = [i]; for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+    return prev[b.length];
+  }
+  function matchName(raw) {
+    const q = norm(raw), dir = (S.dir || []).filter((m) => m.active);
+    if (!q) return { status: 'none', id: '' };
+    const keys = (m) => { const parts = norm(m.name).split(' '), first = parts[0], last = parts[parts.length - 1]; return [norm(m.name), norm(m.short), norm(m.nickname), first + ' ' + last, last + ' ' + first, first + ' ' + last[0], norm(m.short).replace(/ \(.*$/, '')].filter(Boolean); };
+    const exact = dir.filter((m) => keys(m).includes(q));
+    if (exact.length === 1) return { status: 'ok', id: exact[0].id };
+    if (exact.length > 1) return { status: 'maybe', id: exact[0].id, why: 'More than one member matches' };
+    let best = null, bd = 99;
+    dir.forEach((m) => { keys(m).forEach((k) => { const d = lev(q, k); if (d < bd) { bd = d; best = m; } }); });
+    if (best && bd <= Math.max(2, Math.floor(q.length / 5))) return { status: 'maybe', id: best.id, why: 'Did you mean ' + best.name + '?' };
+    return { status: 'none', id: '' };
+  }
+  const memberOptions = (sel) => '<option value="">Choose a member…</option>' + (S.dir || []).filter((m) => m.active).map((m) => '<option value="' + m.id + '"' + (m.id === sel ? ' selected' : '') + '>' + esc(m.name) + (m.nickname ? ' (' + esc(m.nickname) + ')' : '') + '</option>').join('');
+  const splitTeam = (s) => s.split(/\s*(?:&|\+|\/| and )\s*/i).map((x) => x.trim()).filter(Boolean);
+  function csvCells(line) {
+    const cells = []; let cur = '', q = false;
+    for (let i = 0; i < line.length; i++) { const ch = line[i]; if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === ',' || ch === '\t' || ch === ';') { cells.push(cur.trim()); cur = ''; } else cur += ch; }
+    cells.push(cur.trim()); return cells;
+  }
+
+  /* entry list or ready-made draw → { entries: [{players:[{raw,status,id,why}], hc:[]}], pairs: [[i|null, i|null]] or null } */
+  function parseEntrants(text, mode) {
+    const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const mk = (raw, hc) => { const players = splitTeam(raw).map((r) => Object.assign({ raw: r }, matchName(r))); return { raw, players, hc: hc || [] }; };
+    if (mode !== 'import') return { entries: lines.map((l) => mk(l.replace(/^\d+[.)]\s*/, ''))), pairs: null };
+    const rows = lines.map(csvCells).filter((c) => /^\d+$/.test(c[0] || '') && c.length >= 4 && (c[0] === '1'));
+    const entries = [], pairs = [];
+    rows.sort((a, b) => Number(a[1]) - Number(b[1])).forEach((c) => {
+      const side = (name, hc) => { if (!name || /^bye$/i.test(name)) return null; const hcs = String(hc || '').split(/\s*[&/+]\s*/).map((x) => /^-?\d+$/.test(x) ? Number(x) : null); entries.push(mk(name, hcs.some((x) => x != null) ? hcs : [])); return entries.length - 1; };
+      pairs.push([side(c[2], c[4]), side(c[3], c[5])]);
+    });
+    return { entries, pairs };
+  }
+  function makeDraw(n, mode) {
+    let order = Array.from({ length: n }, (_, i) => i);
+    if (mode === 'random') for (let i = n - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    let size = 2; while (size < n) size *= 2;
+    const np = size / 2, byes = size - n, pairs = [];
+    let k = 0;
+    for (let i = 0; i < np; i++) {
+      const isBye = Math.floor((i + 1) * byes / np) > Math.floor(i * byes / np);
+      if (isBye) pairs.push([order[k++], null]); else { pairs.push([order[k], order[k + 1]]); k += 2; }
+    }
+    return pairs;
+  }
+  function newCompState() {
+    const first = isoAdd(todayIso(), 14);
+    return { name: '', discipline: 'singles', season: '', handicapped: false, emailsOn: true, notes: '', mode: 'random', text: '', first, weeks: 2, parsed: null, pairs: null, err: '' };
+  }
+  function ncCheck() {
+    const n = S.nc, parsed = parseEntrants(n.text, n.mode);
+    n.parsed = parsed; n.err = '';
+    if (!parsed.entries.length) { n.err = n.mode === 'import' ? 'No first-round matches found. Each line should be: round,match,player A,player B (round 1 only).' : 'Add at least two entries, one per line.'; n.pairs = null; return; }
+    if (n.mode === 'import') {
+      const np = parsed.pairs.length;
+      if (np & (np - 1)) { n.err = 'The draw has ' + np + ' first-round matches. A knockout needs 1, 2, 4, 8, 16, 32 or 64 (use BYE for byes).'; n.pairs = null; return; }
+      n.pairs = parsed.pairs;
+    } else n.pairs = parsed.entries.length >= 2 ? makeDraw(parsed.entries.length, n.mode) : null;
+  }
+  function ncProblems() {
+    const n = S.nc, out = [];
+    if (!n.parsed) return ['Check the names first.'];
+    if (n.name.trim().length < 2) out.push('Give the competition a name.');
+    const team = TEAM[n.discipline], seen = {};
+    n.parsed.entries.forEach((e, i) => {
+      if (e.players.length !== team) out.push('Line ' + (i + 1) + ' (' + e.raw + ') needs ' + team + ' player' + (team > 1 ? 's' : '') + ' for ' + DISC[n.discipline].toLowerCase() + '.');
+      e.players.forEach((p) => { if (!p.id) out.push('Choose a member for "' + p.raw + '".'); else if (seen[p.id]) out.push((S.dir.find((m) => m.id === p.id) || {}).name + ' is entered twice.'); else seen[p.id] = 1; });
+    });
+    if (n.parsed.entries.length < 2) out.push('A competition needs at least two entries.');
+    if (!n.pairs) out.push('The draw isn\'t ready.');
+    return out;
+  }
+  const dirName = (id) => { const m = (S.dir || []).find((x) => x.id === id); return m ? m.short : '?'; };
+  function ncRead() {
+    const n = S.nc; if (!n) return;
+    const v = (id) => document.getElementById(id);
+    if (v('nc-name')) n.name = v('nc-name').value;
+    if (v('nc-disc')) n.discipline = v('nc-disc').value;
+    if (v('nc-season')) n.season = v('nc-season').value;
+    if (v('nc-hc')) n.handicapped = v('nc-hc').checked;
+    if (v('nc-notes')) n.notes = v('nc-notes').value;
+    if (v('nc-text')) n.text = v('nc-text').value;
+    if (v('nc-first')) n.first = v('nc-first').value || n.first;
+    if (v('nc-weeks')) n.weeks = Number(v('nc-weeks').value) || 2;
+    if (v('nc-emails')) n.emailsOn = v('nc-emails').checked;
+  }
+  function compNewView() {
+    if (!isConv()) return '<main><div class="wrap"><div class="empty panel"><b>Only convenors and moderators can set up competitions.</b></div></div></main>';
+    if (!S.dir) return '<main><div class="wrap"><div class="empty panel"><b>Loading members…</b></div></div></main>';
+    const n = S.nc, busy = S.busy ? ' disabled' : '', team = TEAM[n.discipline];
+    const rounds = n.pairs ? Math.round(Math.log2(n.pairs.length)) + 1 : 0;
+    const roundsNames = Array.from({ length: rounds }, (_, i) => ({ 0: 'Final', 1: 'Semi-finals', 2: 'Quarter-finals' }[rounds - 1 - i] || 'Round ' + (i + 1)));
+    const lineRows = n.parsed ? n.parsed.entries.map((e, i) => '<div class="nrow"><span class="nnum">' + (i + 1) + '</span><span class="nplayers">' + e.players.map((p, j) =>
+      '<span class="np"><span class="nraw">' + esc(p.raw) + ' ' + (p.status === 'ok' ? '<span class="okc">✓</span>' : p.status === 'maybe' ? '<span class="wc">? ' + esc(p.why || '') + '</span>' : '<span class="bc">Not found</span>') + '</span>' +
+      '<select data-np="' + i + ':' + j + '" aria-label="Member for ' + esc(p.raw) + '">' + memberOptions(p.id) + '</select></span>').join('') +
+      (e.players.length !== team ? '<span class="bc">Needs ' + team + ' player' + (team > 1 ? 's' : '') + '</span>' : '') + '</span></div>').join('') : '';
+    const drawRows = n.pairs ? n.pairs.map((pr, i) => '<li>' + pr.map((x) => x == null ? '<i>Bye</i>' : esc(n.parsed.entries[x].players.map((p) => p.id ? dirName(p.id) : p.raw).join(' & '))).join(' <span class="meta">v</span> ') + '</li>').join('') : '';
+    const probs = n.parsed ? ncProblems() : [];
+    return '<main><div class="wrap" style="max-width:860px"><button class="back" data-a="nav" data-h="#comps">' + ICON.back + 'All competitions</button>' +
+      '<div class="page-h"><div><h1>New competition</h1><p>Knockout. Set it up, check the names and the draw, then create it.</p></div></div>' +
+      '<div class="panel stack" style="gap:14px">' +
+      '<div class="two"><div class="field"><label for="nc-name">Name</label><input type="text" id="nc-name" maxlength="80" placeholder="Club Singles Championship" value="' + esc(n.name) + '"></div>' +
+      '<div class="field"><label for="nc-disc">Type</label><select id="nc-disc">' + Object.keys(DISC).map((k) => '<option value="' + k + '"' + (n.discipline === k ? ' selected' : '') + '>' + DISC[k] + '</option>').join('') + '</select></div></div>' +
+      '<div class="two"><div class="field"><label for="nc-season">Season <span class="opt">(optional)</span></label><input type="text" id="nc-season" maxlength="20" placeholder="2026/27" value="' + esc(n.season) + '"></div>' +
+      '<div class="field" style="align-self:end"><label class="check"><input type="checkbox" id="nc-hc"' + (n.handicapped ? ' checked' : '') + '> Handicap event</label></div></div>' +
+      '<div class="field"><label for="nc-notes">Notes for players <span class="opt">(optional)</span></label><textarea id="nc-notes" maxlength="1000" placeholder="Rules, dress, who to contact…">' + esc(n.notes) + '</textarea></div>' +
+      '</div>' +
+      '<div class="panel stack" style="gap:12px;margin-top:16px"><h2 class="sec-h">Entries and draw</h2>' +
+      '<div class="seg" role="group" aria-label="How is the draw made?" style="display:inline-flex;flex-wrap:wrap">' + [['random', 'Random draw'], ['order', 'In the order listed'], ['import', 'I already have the draw']].map((x) => '<button aria-pressed="' + (n.mode === x[0]) + '" data-a="ncmode" data-m="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>' +
+      (n.mode === 'import'
+        ? '<p class="note" style="margin:0">Paste the first round, one match per line: <code>round,match,player A,player B,handicap A,handicap B</code> (handicaps optional; team players joined with <code>&amp;</code>; <code>BYE</code> for a bye). From a spreadsheet, copy the columns and paste. A photo of a written draw can be turned into this with Claude.</p>'
+        : '<p class="note" style="margin:0">One entry per line. ' + (team > 1 ? 'Join team players with <code>&amp;</code>, for example <code>Alex Morgan &amp; Jo Sutherland</code>. ' : '') + 'Full names, short names (Jo S.) or nicknames all work. ' + (n.mode === 'order' ? 'Line 1 plays line 2, line 3 plays line 4, and so on; byes go to the first lines.' : 'The Depot draws it at random; byes are spread through the draw.') + '</p>') +
+      '<textarea id="nc-text" style="min-height:170px;font-family:ui-monospace,monospace;font-size:14px" placeholder="' + (n.mode === 'import' ? 'round,match,player_a,player_b&#10;1,1,Alex Morgan,Sam Lee&#10;1,2,Jo Sutherland,BYE' : 'Alex Morgan&#10;Jo Sutherland&#10;Sam Lee') + '">' + esc(n.text) + '</textarea>' +
+      '<div class="erow" style="gap:8px"><label class="btn small">Choose CSV file<input type="file" id="nc-file" accept=".csv,text/csv,text/plain" style="position:absolute;width:1px;height:1px;opacity:0"></label><button class="btn small primary" data-a="nccheck">Check names and draw</button></div>' +
+      (n.err ? '<div class="err" role="alert">' + esc(n.err) + '</div>' : '') +
+      (n.parsed && n.parsed.entries.length ? '<div class="nlist">' + lineRows + '</div>' : '') +
+      '</div>' +
+      (n.pairs ? '<div class="panel stack" style="gap:10px;margin-top:16px"><h2 class="sec-h">First round</h2><ol class="drawlist">' + drawRows + '</ol>' + (n.mode === 'random' ? '<div><button class="btn small" data-a="ncshuffle">Draw again</button></div>' : '') +
+        '<h2 class="sec-h" style="margin-top:6px">Play-by dates</h2><div class="erow" style="gap:8px"><label for="nc-first">First round by</label><input type="date" id="nc-first" value="' + esc(n.first) + '"><span>then every</span><select id="nc-weeks">' + [1, 2, 3, 4].map((w) => '<option value="' + w + '"' + (n.weeks === w ? ' selected' : '') + '>' + w + ' week' + (w > 1 ? 's' : '') + '</option>').join('') + '</select></div>' +
+        '<p class="note" style="margin:0">' + roundsNames.map((r, i) => esc(r) + ': ' + pbLabel(isoAdd(n.first, i * 7 * n.weeks))).join(' · ') + '. You can change these later.</p>' +
+        '<label class="check"><input type="checkbox" id="nc-emails"' + (n.emailsOn ? ' checked' : '') + '> Email players when their match is drawn, and before play-by dates</label><p class="note" style="margin:-6px 0 0">Untick this for a practice or test competition.</p>' +
+        (probs.length ? '<ul class="probs">' + probs.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '') +
+        '<div><button class="btn primary" data-a="nccreate"' + (probs.length ? ' disabled' : '') + busy + '>Create competition</button></div></div>' : '') +
+      '</div></main>';
+  }
+
+  /* --- handicaps (convenors) --- */
+  function handicapsView() {
+    if (!isConv()) return '<main><div class="wrap"><div class="empty panel"><b>Only convenors and moderators can change handicaps.</b></div></div></main>';
+    if (!S.dir) return '<main><div class="wrap"><div class="empty panel"><b>Loading members…</b></div></div></main>';
+    const q = norm(S.hq), rows = S.dir.filter((m) => m.active && (!q || norm(m.name + ' ' + m.nickname).includes(q))), busy = S.busy ? ' disabled' : '';
+    const hp = S.hcPreview;
+    return '<main><div class="wrap" style="max-width:860px"><button class="back" data-a="nav" data-h="#comps">' + ICON.back + 'Competitions</button>' +
+      '<div class="page-h"><div><h1>Handicaps</h1><p>Each player\'s current handicap. New draws copy it, so a draw already under way keeps the handicaps it started with.</p></div></div>' +
+      '<div class="filterrow"><div class="search" style="flex:1 1 240px">' + ICON.search + '<input type="text" id="hq" placeholder="Find a member" value="' + esc(S.hq) + '" aria-label="Find a member"></div><span class="count">' + S.dir.filter((m) => m.active && m.handicap != null).length + ' with a handicap</span></div>' +
+      '<div class="tablewrap"><table class="hctable"><thead><tr><th>Member</th><th>Handicap</th><th>Last changed</th></tr></thead><tbody>' +
+      rows.map((m) => '<tr><td>' + esc(m.name) + (m.nickname ? '<div class="note">' + esc(m.nickname) + '</div>' : '') + '</td><td><input class="hin" type="number" inputmode="numeric" min="-20" max="50" step="1" value="' + (m.handicap == null ? '' : m.handicap) + '" data-hc="' + m.id + '" aria-label="Handicap for ' + esc(m.name) + '"></td><td class="note">' + (m.hcAt ? esc(ago(m.hcAt)) + (m.hcBy ? ', ' + esc(m.hcBy) : '') : '') + '</td></tr>').join('') +
+      (rows.length ? '' : '<tr><td colspan="3" class="note">No members match.</td></tr>') + '</tbody></table></div><p class="note">Changes save as soon as you leave the box. Leave it empty for no handicap.</p>' +
+      '<div class="panel stack" style="gap:10px;margin-top:18px"><h2 class="sec-h">Paste a list</h2><p class="note" style="margin:0">One per line: <code>name,handicap</code>. Copy two columns from a spreadsheet and paste. You\'ll see every change before it\'s saved.</p>' +
+      '<textarea id="hcpaste" style="font-family:ui-monospace,monospace;font-size:14px" placeholder="Alex Morgan,4&#10;Jo Sutherland,1">' + esc(S.hcText) + '</textarea><div class="erow" style="gap:8px"><label class="btn small">Choose CSV file<input type="file" id="hcfile" accept=".csv,text/csv,text/plain" style="position:absolute;width:1px;height:1px;opacity:0"></label><button class="btn small primary" data-a="hccheck">Check the list</button></div>' +
+      (hp ? '<div class="nlist">' + hp.map((r, i) => '<div class="nrow"><span class="nnum">' + (i + 1) + '</span><span class="np"><span class="nraw">' + esc(r.raw) + ' → <b>' + (r.ok ? esc(r.hc == null ? 'no handicap' : String(r.hc)) : '<span class="bc">' + esc(r.hcRaw) + ' isn\'t a valid handicap</span>') + '</b> ' + (r.status === 'ok' ? '<span class="okc">✓</span>' : r.status === 'maybe' ? '<span class="wc">? Check the member</span>' : '<span class="bc">Not found</span>') + '</span><select data-hp="' + i + '" aria-label="Member for ' + esc(r.raw) + '">' + memberOptions(r.id) + '</select></span></div>').join('') + '</div>' +
+        '<div class="erow" style="gap:8px"><button class="btn small primary" data-a="hcapply"' + busy + '>Save ' + hp.filter((r) => r.id && r.ok).length + ' handicaps</button><span class="note">Rows without a member or a valid number are skipped.</span></div>' : '') +
+      '</div></div></main>';
   }
 
   /* ---------- club calendar ---------- */
@@ -655,12 +991,12 @@
     if (S.loadErr) { app.innerHTML = '<div class="signin"><div class="wrap"><div class="sbox"><div class="scard"><h1>The Depot couldn\'t load</h1><p>' + esc(S.loadErr) + '</p><button class="btn primary" data-a="reload">Try again</button></div></div></div></div>'; return; }
     if (!S.me) { app.innerHTML = signinView(); return; }
     if (!S.me.active) { app.innerHTML = notMemberView(); return; }
-    const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView, profile: profileView, whatsnew: whatsNewView, calendar: calendarView, event: eventView }[S.view] || browseView;
+    const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView, profile: profileView, whatsnew: whatsNewView, calendar: calendarView, event: eventView, comps: compsView, comp: compView, match: matchView, compnew: compNewView, handicaps: handicapsView }[S.view] || browseView;
     const active = document.activeElement && document.activeElement.id;
     const pos = active && document.activeElement.selectionStart;
-    app.innerHTML = header() + v() + versionLine() + viewerHTML();
+    app.innerHTML = header() + v() + versionLine() + viewerHTML() + bottomNav();
     document.body.classList.toggle('noscroll', S.viewer != null && S.view === 'detail');
-    if (active && (active === 'q' || active === 'msearch')) {
+    if (active && (active === 'q' || active === 'msearch' || active === 'hq')) {
       const el = document.getElementById(active);
       if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) { /* number inputs */ } }
     }
@@ -781,6 +1117,52 @@
       case 'home': nav('#' + S.tab); break;
       case 'nav': nav(b.dataset.h); break;
       case 'calf': S.calFilter = b.dataset.k; render(); break;
+      case 'comptab': S.compTab = b.dataset.t; render(); break;
+      case 'compedit': { const c = compById(S.compId); if (c) { S.compEdit = { name: c.name, notes: c.notes, emailsOn: c.emailsOn }; render(); } } break;
+      case 'compeditcancel': S.compEdit = null; render(); break;
+      case 'askcompdel': S.confirm = { id: S.compId }; render(); break;
+      case 'compdel': if (await compAct(() => db.compDelete(S.compId), 'Competition deleted')) { S.confirm = null; nav('#comps'); } break;
+      case 'savepb': { const r = Number(b.dataset.r), v = (document.getElementById('pb-' + r) || {}).value || ''; await compAct(() => db.compSetPlayBy(S.compId, r, v), 'Play-by date saved'); } break;
+      case 'pbspread': {
+        const c = compById(S.compId), first = (document.getElementById('pb-1') || {}).value, w = Number((document.getElementById('pbweeks') || {}).value || 2);
+        if (!c || !first) { toast('Set the first round\'s date first.', false, true); break; }
+        await compAct(async () => { for (const r of c.roundList) await db.compSetPlayBy(c.id, r.no, isoAdd(first, (r.no - 1) * 7 * w)); }, 'Play-by dates saved');
+      } break;
+      case 'walkover': { const v = document.getElementById('wo').value; if (await compAct(() => db.compResult(S.matchId, null, null, v), 'Walkover recorded')) { try { S.mlog = await db.compLog(S.matchId); } catch (err) { /* ignore */ } render(); } } break;
+      case 'mextend': { const v = document.getElementById('ext').value; if (!v) { toast('Choose a date first.', false, true); break; } await compAct(() => db.compExtend(S.matchId, v), 'Play-by date for this match saved'); } break;
+      case 'munextend': await compAct(() => db.compExtend(S.matchId, null), 'This match now uses the round\'s date'); break;
+      case 'ncmode': ncRead(); S.nc.mode = b.dataset.m; S.nc.parsed = null; S.nc.pairs = null; S.nc.err = ''; render(); break;
+      case 'nccheck': ncRead(); ncCheck(); render(); break;
+      case 'ncshuffle': ncRead(); S.nc.pairs = makeDraw(S.nc.parsed.entries.length, 'random'); render(); break;
+      case 'nccreate': {
+        ncRead(); const n = S.nc, probs = ncProblems();
+        if (probs.length) { toast(probs[0], false, true); render(); break; }
+        const team = TEAM[n.discipline], rounds = Math.round(Math.log2(n.pairs.length)) + 1;
+        const payload = { name: n.name.trim(), discipline: n.discipline, season: n.season.trim(), handicapped: n.handicapped, notes: n.notes.trim(), emails_on: n.emailsOn,
+          play_by: Array.from({ length: rounds }, (_, i) => isoAdd(n.first, i * 7 * n.weeks)),
+          entries: n.parsed.entries.map((e) => Object.assign({ player_ids: e.players.map((p) => p.id) }, e.hc.length === team ? { handicaps: e.hc } : {})),
+          draw: n.pairs };
+        let id = null;
+        if (await compAct(async () => { id = await db.compCreate(payload); }, 'Competition created')) { S.nc = null; nav('#comp-' + id); }
+      } break;
+      case 'hccheck': {
+        const ta = document.getElementById('hcpaste'); if (ta) S.hcText = ta.value;
+        S.hcPreview = S.hcText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map(csvCells).filter((c) => c[0] && !/^name$/i.test(c[0])).map((c) => {
+          const m = matchName(c[0]), hcRaw = (c[1] || '').trim();
+          const ok = hcRaw === '' || (/^-?\d{1,2}$/.test(hcRaw) && Number(hcRaw) >= -20 && Number(hcRaw) <= 50);
+          return { raw: c[0], status: m.status, id: m.id, hcRaw, hc: hcRaw === '' ? null : Number(hcRaw), ok };
+        });
+        if (!S.hcPreview.length) { S.hcPreview = null; toast('Nothing to check. Paste lines like: Alex Morgan,4', false, true); }
+        render();
+      } break;
+      case 'hcapply': {
+        const list = (S.hcPreview || []).filter((r) => r.id && r.ok).map((r) => ({ id: r.id, handicap: r.hc }));
+        if (!list.length) { toast('No rows to save.', false, true); break; }
+        S.busy = true; render();
+        try { const n = await db.setHandicaps(list); await loadDir(); S.hcPreview = null; S.hcText = ''; toast(n + ' handicap' + (n === 1 ? '' : 's') + ' changed'); } catch (err) { fail(err); }
+        S.busy = false; render();
+      } break;
+
       case 'calmore': S.calDays += 60; render(); break;
       case 'addcal': { const ev = (S.events || []).find((x) => x.id === S.evId); if (ev) addToCalendar(ev); } break;
       case 'calsync': await act(() => db.calendarSyncNow(), 'Asked Google for the latest. Changes show within a couple of minutes.'); break;
@@ -861,6 +1243,20 @@
     e.preventDefault();
     if (S.busy) return;
     const k = f.dataset.f;
+    if (k === 'result') {
+      const ra = document.getElementById('rs-a').value.trim(), rb = document.getElementById('rs-b').value.trim();
+      if (!/^\d{1,3}$/.test(ra) || !/^\d{1,3}$/.test(rb)) { S.errs.result = 'Enter both scores as whole numbers.'; render(); return; }
+      if (ra === rb) { S.errs.result = 'A knockout match can\'t end level. Check the scores.'; render(); return; }
+      S.errs.result = '';
+      if (await compAct(() => db.compResult(S.matchId, Number(ra), Number(rb)), 'Result saved')) { if (isConv()) { try { S.mlog = await db.compLog(S.matchId); } catch (err) { /* ignore */ } render(); } }
+      return;
+    }
+    if (k === 'compedit') {
+      const nm = document.getElementById('ce-name').value.trim();
+      if (nm.length < 2) { toast('Give the competition a name.', false, true); return; }
+      if (await compAct(() => db.compUpdate(S.compId, nm, document.getElementById('ce-notes').value.trim(), document.getElementById('ce-emails').checked), 'Saved')) { S.compEdit = null; render(); }
+      return;
+    }
     if (k === 'email') {
       const em = document.getElementById('em').value.trim().toLowerCase();
       S.signEmail = em;
@@ -959,10 +1355,36 @@
   document.addEventListener('input', (e) => {
     if (e.target.id === 'q') { S.q = e.target.value; render(); }
     if (e.target.id === 'msearch') { S.ms = e.target.value; render(); }
+    if (e.target.id === 'hq') { S.hq = e.target.value; render(); }
+    if (e.target.id === 'hcpaste') S.hcText = e.target.value;
+    if (S.nc && /^nc-(name|season|notes|text)$/.test(e.target.id)) ncRead();
   });
 
   document.addEventListener('change', async (e) => {
     const t = e.target;
+    if (t.dataset.np) { ncRead(); const [i, j] = t.dataset.np.split(':').map(Number); const pl = S.nc.parsed.entries[i].players[j]; pl.id = t.value; pl.status = t.value ? 'ok' : 'none'; render(); return; }
+    if (t.dataset.hp) { const r = S.hcPreview[Number(t.dataset.hp)]; r.id = t.value; r.status = t.value ? 'ok' : 'none'; render(); return; }
+    if (S.nc && /^nc-(disc|first|weeks|emails|hc)$/.test(t.id)) { ncRead(); render(); return; }
+    if (t.dataset.role) {
+      const id = t.dataset.role, role = t.value;
+      await act(async () => { await db.updateMember(id, { role }); await loadModData(); }, 'Role changed to ' + role);
+      return;
+    }
+    if (t.dataset.hc) {
+      const v = t.value.trim();
+      if (v !== '' && !(/^-?\d{1,2}$/.test(v) && Number(v) >= -20 && Number(v) <= 50)) { toast('Handicaps are whole numbers from -20 to 50.', false, true); return; }
+      const m = (S.dir || []).find((x) => x.id === t.dataset.hc), hv = v === '' ? null : Number(v);
+      if (m && m.handicap === hv) return;
+      try { await db.setHandicaps([{ id: t.dataset.hc, handicap: hv }]); if (m) { m.handicap = hv; m.hcAt = new Date(); m.hcBy = S.me.short || ''; } toast('Handicap saved for ' + (m ? m.name : 'member')); } catch (err) { fail(err); }
+      return;
+    }
+    if ((t.id === 'nc-file' || t.id === 'hcfile') && t.files[0]) {
+      const r = new FileReader();
+      r.onload = () => { if (t.id === 'nc-file') { ncRead(); S.nc.text = String(r.result); S.nc.parsed = null; S.nc.pairs = null; } else { S.hcText = String(r.result); S.hcPreview = null; } render(); };
+      r.readAsText(t.files[0]);
+      return;
+    }
+
     if (t.id === 'sort') { S.sort[S.tab] = t.value; try { localStorage.setItem('depot-sort', JSON.stringify(S.sort)); } catch (err) { /* ignore */ } render(); }
     if (t.name === 'type' || t.name === 'ptype') { readForm(); render(); }
     if (t.id === 'f-photo') {
@@ -1000,7 +1422,7 @@
     if (S.me && S.me.active) await route(); else render();
   }
   function signedOut() {
-    Object.assign(S, { me: null, listings: [], urls: {}, members: [], reports: [], view: 'signin', signStep: 'email', signErr: '', form: null, busy: false, loadErr: '' });
+    Object.assign(S, { me: null, listings: [], urls: {}, members: [], reports: [], comps: null, dir: null, nc: null, events: null, view: 'signin', signStep: 'email', signErr: '', form: null, busy: false, loadErr: '' });
     render();
     window.scrollTo(0, 0);
   }

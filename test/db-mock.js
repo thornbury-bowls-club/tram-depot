@@ -8,13 +8,79 @@
     { id: 'm-mod', email: 'mod@example.com', name: 'Depot Moderator', role: 'moderator', active: true },
     { id: 'm-alex', email: 'alex@example.com', name: 'Alex Morgan', role: 'member', active: true },
     { id: 'm-jo', email: 'jo@example.com', name: 'Jo Sutherland', role: 'member', active: true },
-    { id: 'm-gone', email: 'gone@example.com', name: 'Gone Person', role: 'member', active: false }
+    { id: 'm-gone', email: 'gone@example.com', name: 'Gone Person', role: 'member', active: false },
+    { id: 'm-conv', email: 'conv@example.com', name: 'Connie Venor', role: 'convenor', active: true, handicap: 6 },
+    { id: 'm-sam', email: 'sam@example.com', name: 'Sam Lee', role: 'member', active: true, handicap: 0 },
+    { id: 'm-pat', email: 'pat@example.com', name: 'Pat Kelly', role: 'member', active: true, handicap: 3 },
+    { id: 'm-dev', email: 'dev@example.com', name: 'Dev Patel', role: 'member', active: true, handicap: 6 },
+    { id: 'm-kerry', email: 'kerry@example.com', name: 'Kerry Wong', role: 'member', active: true, handicap: 8 },
+    { id: 'm-gus', email: 'gus@example.com', name: 'Gus Doyle', role: 'member', active: true, handicap: 2 }
   ];
+  members.forEach((m) => { if (m.handicap === undefined) m.handicap = null; });
+  members.find((m) => m.id === 'm-alex').handicap = 4;
+  members.find((m) => m.id === 'm-jo').handicap = 1;
   const label = (m) => m.nickname ? m.nickname + ' (' + short(m.name) + ')' : short(m.name);
-  const relabel = (m) => { m.short = label(m); listings.forEach((l) => { if (l.seller_id === m.id) l.seller_name = m.short; l.questions.forEach((q) => { if (q.asker_id === m.id) q.asker_name = m.short; }); }); };
+  const relabel = (m) => { m.short = label(m); comps.forEach((c) => c.entries.forEach((e) => { e.names = e.playerIds.map((pid) => byId(pid).short); })); listings.forEach((l) => { if (l.seller_id === m.id) l.seller_name = m.short; l.questions.forEach((q) => { if (q.asker_id === m.id) q.asker_name = m.short; }); }); };
   members.forEach((m) => { m.nickname = m.nickname || ''; m.short = label(m); });
   const byId = (id) => members.find((m) => m.id === id);
-  let listings = [], reports = [];
+  let listings = [], reports = [], comps = [], compLog = [];
+  const isConv = () => !!(me() && (me().role === 'convenor' || me().role === 'moderator'));
+  const roundName = (r, n) => ({ 0: 'Final', 1: 'Semi-finals', 2: 'Quarter-finals' }[n - r] || 'Round ' + r);
+  const label2 = (c, id) => { const e = c.entries.find((x) => x.id === id); return e ? e.names.join(' & ') : ''; };
+  function advance(c, m) {
+    if (!m.winner) return;
+    if (m.round === c.rounds) { c.status = 'finished'; c.winner = m.winner; c.runnerUp = m.winner === m.a ? m.b : m.a; return; }
+    const n = c.matches.find((x) => x.round === m.round + 1 && x.no === Math.ceil(m.no / 2));
+    if (m.no % 2) n.a = m.winner; else n.b = m.winner;
+  }
+  function compCreate(p) {
+    if (!isConv()) throw new Error('Only convenors and moderators can set up competitions.');
+    const team = { singles: 1, pairs: 2, triples: 3, fours: 4 }[p.discipline];
+    const np = (p.draw || []).length;
+    if (!np || (np & (np - 1))) throw new Error('The first round must have 1, 2, 4, 8, 16, 32 or 64 matches.');
+    const rounds = Math.round(Math.log2(np)) + 1, seen = new Set();
+    const c = { id: uid(), name: p.name.trim(), discipline: p.discipline, handicapped: !!p.handicapped, season: p.season || '', notes: p.notes || '', rounds, status: 'running', emailsOn: p.emails_on !== false, winner: null, runnerUp: null, created: new Date(), entries: [], roundList: [], matches: [] };
+    p.entries.forEach((e, i) => {
+      if (e.player_ids.length !== team) throw new Error('Entry ' + (i + 1) + ' needs ' + team + ' player' + (team > 1 ? 's' : '') + '.');
+      e.player_ids.forEach((pid) => { if (seen.has(pid)) throw new Error('A player is entered more than once (entry ' + (i + 1) + ').'); seen.add(pid); });
+      c.entries.push({ id: uid(), playerIds: e.player_ids.slice(), names: e.player_ids.map((pid) => byId(pid).short), handicaps: e.handicaps && e.handicaps.length === team ? e.handicaps.slice() : e.player_ids.map((pid) => byId(pid).handicap), seed: i + 1 });
+    });
+    for (let r = 1; r <= rounds; r++) {
+      c.roundList.push({ no: r, name: roundName(r, rounds), playBy: (p.play_by || [])[r - 1] || '' });
+      for (let k = 1; k <= np / Math.pow(2, r - 1); k++) c.matches.push({ id: uid(), round: r, no: k, a: null, b: null, bye: false, winner: null, scoreA: null, scoreB: null, walkover: false, playBy: '', resultBy: '', resultAt: null });
+    }
+    p.draw.forEach((pair, i) => {
+      const m = c.matches.find((x) => x.round === 1 && x.no === i + 1), a = pair[0], b = pair[1];
+      if (a == null && b == null) throw new Error('Match ' + (i + 1) + ' in the first round has no players.');
+      m.a = c.entries[a == null ? b : a].id; m.b = a == null || b == null ? null : c.entries[b].id; m.bye = a == null || b == null;
+    });
+    c.matches.filter((m) => m.round === 1 && m.bye).forEach((m) => { m.winner = m.a; m.resultBy = 'Bye'; advance(c, m); });
+    comps.unshift(c); window.__mockEmails = (window.__mockEmails || 0) + (c.emailsOn ? c.matches.filter((m) => m.round === 1 && !m.bye).length * 2 : 0);
+    return c.id;
+  }
+  function compResult(mid, sa, sb, wo) {
+    const c = comps.find((x) => x.matches.some((m) => m.id === mid)), m = c && c.matches.find((x) => x.id === mid);
+    if (!m) throw new Error('That match no longer exists.');
+    if (!m.a || !m.b) throw new Error('Both sides need to be known before a result can be entered.');
+    const mine = c.entries.filter((e) => e.id === m.a || e.id === m.b).some((e) => e.playerIds.includes(me().id));
+    if (!isConv() && !mine) throw new Error('Only the players or a convenor can enter this result.');
+    if (m.winner && !isConv()) throw new Error("A result is already in. If it's wrong, ask the convenor to correct it.");
+    let win;
+    if (wo) { if (!isConv()) throw new Error('Only a convenor can award a walkover.'); win = wo; sa = sb = null; }
+    else { if (sa == null || sb == null || sa < 0 || sb < 0) throw new Error('Enter both scores as whole numbers.'); if (sa === sb) throw new Error("A knockout match can't end level. Check the scores."); win = sa > sb ? m.a : m.b; }
+    const old = m.winner;
+    if (old && old !== win) {
+      const n = c.matches.find((x) => x.round === m.round + 1 && x.no === Math.ceil(m.no / 2));
+      if (n && n.winner) throw new Error('The next-round match has already been played. Correct that result first.');
+      if (n) { if (n.a === old) n.a = null; if (n.b === old) n.b = null; }
+      if (m.round === c.rounds) { c.status = 'running'; c.winner = c.runnerUp = null; }
+    }
+    const txt = (w, a, b, o) => o ? 'Walkover to ' + label2(c, w) : label2(c, m.a) + ' ' + a + ', ' + label2(c, m.b) + ' ' + b;
+    if (old) compLog.push({ matchId: m.id, by: me().short, at: new Date(), before: txt(old, m.scoreA, m.scoreB, m.walkover), after: txt(win, sa, sb, !!wo) });
+    Object.assign(m, { winner: win, scoreA: sa, scoreB: sb, walkover: !!wo, resultBy: me().short, resultAt: new Date() });
+    if (old !== win) advance(c, m);
+  }
+  const cloneComp = (c) => JSON.parse(JSON.stringify(c), (k, v) => (k === 'created' || k === 'resultAt') && v ? new Date(v) : v);
   const blobs = {};
   const L = (o) => { const l = Object.assign({ id: uid(), type: 'sale', price_type: null, price: null, event_at: null, spots: null, position: null, location: null, status: 'active', sold_at: null, created_at: new Date(now() - DAY).toISOString(), photos: [], questions: [] }, o); l.seller_name = byId(l.seller_id).short; listings.push(l); return l; };
   L({ seller_id: 'm-jo', section: 'market', category: 'bowls', title: 'Henselite bowls, size 3', description: 'Set of four, light wear.', price_type: 'amount', price: 120, expires_at: new Date(now() + 20 * DAY).toISOString(),
@@ -67,6 +133,18 @@
   };
   window.__mock = { members, listings: () => listings, reports: () => reports, emails: [] };
 
+  /* a running club singles: 6 entries (2 byes), one quarter-final played */
+  (function seedComp() {
+    const saved = session; session = { email: 'mod@example.com' };
+    const ids = ['m-alex', 'm-jo', 'm-sam', 'm-pat', 'm-dev', 'm-kerry'];
+    const iso = (d) => new Date(now() + d * DAY).toISOString().slice(0, 10);
+    compCreate({ name: 'Club Singles Championship', discipline: 'singles', handicapped: true, season: '2026/27', emails_on: false, play_by: [iso(5), iso(19), iso(33)],
+      entries: ids.map((id) => ({ player_ids: [id] })), draw: [[0, null], [1, 2], [3, null], [4, 5]] });
+    const c = comps[0]; const qf2 = c.matches.find((m) => m.round === 1 && m.no === 2);
+    compResult(qf2.id, 21, 17);
+    session = saved;
+  })();
+
   window.DepotDB = {
     async session() { return session; },
     onAuth() {},
@@ -75,6 +153,16 @@
     async signOut() { session = null; localStorage.removeItem('mock-session'); },
     async me() { if (!session) return null; const m = members.find((x) => x.email === session.email); return m ? Object.assign({}, m) : { email: session.email, active: false }; },
     async dbVersion() { return window.__mockDbVersion !== undefined ? window.__mockDbVersion : '2.0'; },
+    async comps() { await delay(); need(); return comps.map(cloneComp); },
+    async compLog(mid) { return compLog.filter((l) => l.matchId === mid).map((l) => Object.assign({}, l)); },
+    async memberDirectory() { await delay(); if (!isConv()) throw new Error('Only convenors and moderators can do that.'); return members.map((m) => ({ id: m.id, name: m.name, short: m.short, nickname: m.nickname || '', handicap: m.handicap, hcAt: null, hcBy: '', active: m.active })); },
+    async setHandicaps(list) { await delay(); if (!isConv()) throw new Error('Only convenors and moderators can change handicaps.'); let n = 0; list.forEach((r) => { const m = byId(r.id); if (m && m.handicap !== r.handicap) { m.handicap = r.handicap; n++; } }); return n; },
+    async compCreate(p) { await delay(); return compCreate(JSON.parse(JSON.stringify(p))); },
+    async compResult(mid, a, b, wo) { await delay(); compResult(mid, a, b, wo); },
+    async compSetPlayBy(cid, r, d) { await delay(); if (!isConv()) throw new Error('no'); comps.find((c) => c.id === cid).roundList.find((x) => x.no === r).playBy = d || ''; },
+    async compExtend(mid, d) { await delay(); if (!isConv()) throw new Error('no'); comps.forEach((c) => c.matches.forEach((m) => { if (m.id === mid) m.playBy = d || ''; })); },
+    async compUpdate(cid, name, notes, emailsOn) { await delay(); if (!isConv()) throw new Error('no'); Object.assign(comps.find((c) => c.id === cid), { name, notes, emailsOn }); },
+    async compDelete(cid) { await delay(); if (!isConv()) throw new Error('no'); comps = comps.filter((c) => c.id !== cid); },
     async clubEvents() { await delay(); need(); return calEvents().map((e) => Object.assign({}, e)); },
     async calendarInfo() { need(); return Object.assign({ calendar_name: 'TBC Members (TEST)', calendar_status: 'ok', calendar_count: String(calEvents().length), calendar_synced_at: new Date(Date.now() - 12 * 60e3).toISOString() }, window.__mockCal || {}); },
     async calendarSyncNow() { await delay(); if (!isMod()) throw new Error('Only moderators can do that'); window.__mockSynced = (window.__mockSynced || 0) + 1; },
@@ -108,7 +196,7 @@
     async dismissReports(listingId) { reports.forEach((r) => { if (r.listing_id === listingId) r.resolved_at = new Date().toISOString(); }); },
     async members() { if (!isMod()) throw new Error("You don't have permission to do that."); return members.map((m) => Object.assign({}, m)); },
     async addMember(name, email) { if (!isMod()) throw new Error('no'); members.push({ id: uid(), email, name, short: short(name), role: 'member', active: true }); },
-    async updateMember(id, patch) { if (!isMod()) throw new Error('no'); const m = byId(id); if ('active' in patch) m.active = patch.active; if ('name' in patch) m.name = patch.name; if ('nickname' in patch) m.nickname = patch.nickname || ''; relabel(m); },
+    async updateMember(id, patch) { if (!isMod()) throw new Error('no'); const m = byId(id); if ('active' in patch) m.active = patch.active; if ('name' in patch) m.name = patch.name; if ('nickname' in patch) m.nickname = patch.nickname || ''; if ('role' in patch) { if (m.role === 'moderator' && patch.role !== 'moderator' && members.filter((x) => x.role === 'moderator' && x.active).length < 2) throw new Error('The Depot needs at least one active moderator.'); m.role = patch.role; } relabel(m); },
     async importMembers(rows, apply) {
       if (!isMod()) throw new Error('Only a moderator can update the member list.');
       const emails = new Set(rows.map((r) => r.email));

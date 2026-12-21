@@ -8,7 +8,10 @@ window.DEPOT_VERSION = {
   db: '2.0',
   notes: [
     { version: '2.0', date: '2026-12-21', items: [
-      'New What\'s on page: club events from the club calendar, by day, with filters for Bowls, Social, Club and Comp. Tap an event for details and to add it to your own calendar.'
+      'New What\'s on page: club events from the club calendar, by day, with filters for Bowls, Social, Club and Comp. Tap an event for details and to add it to your own calendar.',
+      'New Comps page: club competition draws, progress, play-by dates and results. Your own matches are at the top; enter the result once it\'s played.',
+      'On phones, a new bar along the bottom takes you to Market, What\'s on, Comps, My listings and Me.',
+      'Convenors set up competitions (from a list of names or a ready-made draw), keep handicaps, set play-by dates, and award walkovers or correct results.'
     ] },
     { version: '1.2', date: '2026-12-12', items: [
       'Photos are never cut off. You always see the whole photo, with a soft blurred background filling any space around it.',

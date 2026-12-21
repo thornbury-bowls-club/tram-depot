@@ -21,6 +21,18 @@ and on the site's "What's new" page (`site/version.js`).
 - The database reads the calendar's secret iCal address every 30 minutes (`club_events`). Event type
   comes from a tag in the description (`#bowls`, `#social`, `#club`, `#comp`; `#hide` keeps an event off).
   Moderators see the connection status and an **Update now** button.
+- **Comps**: club knockout competitions (singles, pairs, triples, fours). Draw as a bracket, progress,
+  play-by dates per round, results. "Your matches" at the top for each member.
+  - A player enters their own match result once (final); a convenor can correct it (logged, players emailed)
+    or award a walkover. Winners move on automatically; the final shows the winner and runner-up.
+  - Convenors set up a competition from a list of names (random draw or in order, byes spread) or a
+    ready-made draw pasted from a spreadsheet (`round,match,player_a,player_b,handicap_a,handicap_b`).
+    Names are matched to members (full name, short name, nickname, near-misses) before anything is saved.
+  - Handicaps page: inline edit or paste `name,handicap`. Draws keep the handicaps they started with.
+  - Emails: when a match is drawn, 7 days and 2 days before its play-by date (daily job), and on corrections.
+    Each competition can have emails switched off (for practice or test competitions).
+  - New **convenor** role, set by moderators on the Members page. Moderators can do everything a convenor can.
+- Phones: bottom navigation bar (Market, What's on, Comps, My listings, Me).
 - **Database:** re-run `supabase/01_setup.sql` (database version 2.0), then save the calendar's secret
   address with `supabase/03_secrets.sql`.
 

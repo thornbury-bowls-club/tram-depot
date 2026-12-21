@@ -74,6 +74,16 @@
       }))
   });
 
+  const toComp = (c) => ({
+    id: c.id, name: c.name, discipline: c.discipline, handicapped: c.handicapped, season: c.season || '', notes: c.notes || '',
+    rounds: c.rounds, status: c.status, emailsOn: c.emails_on, winner: c.winner, runnerUp: c.runner_up, created: new Date(c.created_at),
+    entries: (c.comp_entries || []).map((e) => ({ id: e.id, playerIds: e.player_ids || [], names: e.names || [], handicaps: e.handicaps || [], seed: e.seed })).sort((a, b) => a.seed - b.seed),
+    roundList: (c.comp_rounds || []).map((r) => ({ no: r.round_no, name: r.name, playBy: r.play_by || '' })).sort((a, b) => a.no - b.no),
+    matches: (c.comp_matches || []).map((m) => ({ id: m.id, round: m.round_no, no: m.match_no, a: m.entry_a, b: m.entry_b, bye: m.bye, winner: m.winner,
+      scoreA: m.score_a, scoreB: m.score_b, walkover: m.walkover, playBy: m.play_by || '', resultBy: m.result_by_name || '', resultAt: m.result_at ? new Date(m.result_at) : null }))
+      .sort((a, b) => a.round - b.round || a.no - b.no)
+  });
+
   const toMember = (m) => ({
     id: m.id, email: m.email, name: m.full_name, short: m.display_name, nickname: m.nickname || '', role: m.role, active: m.active
   });
@@ -145,6 +155,31 @@
     },
     async calendarSyncNow() { await run(client().rpc('calendar_sync_now')); },
 
+    /* Club competitions. Reading is direct; every change goes through a database function that checks permission. */
+    async comps() {
+      const rows = await run(client().from('comps').select(
+        'id,name,discipline,handicapped,season,notes,rounds,status,emails_on,winner,runner_up,created_at,' +
+        'comp_entries(id,player_ids,names,handicaps,seed),comp_rounds(round_no,name,play_by),' +
+        'comp_matches(id,round_no,match_no,entry_a,entry_b,bye,winner,score_a,score_b,walkover,play_by,result_by_name,result_at)')
+        .order('created_at', { ascending: false }));
+      return rows.map(toComp);
+    },
+    async compLog(matchId) {
+      const { data, error } = await client().from('comp_result_log').select('changed_by,changed_at,before,after').eq('match_id', matchId).order('changed_at');
+      return error ? [] : data.map((r) => ({ by: r.changed_by, at: new Date(r.changed_at), before: r.before, after: r.after }));
+    },
+    async memberDirectory() {
+      const rows = await run(client().rpc('member_directory'));
+      return rows.map((m) => ({ id: m.id, name: m.full_name, short: m.display_name, nickname: m.nickname || '', handicap: m.handicap, hcAt: m.handicap_updated_at ? new Date(m.handicap_updated_at) : null, hcBy: m.handicap_updated_by || '', active: m.active }));
+    },
+    async setHandicaps(list) { return run(client().rpc('set_handicaps', { p_list: list })); },
+    async compCreate(p) { return run(client().rpc('comp_create', { p })); },
+    async compResult(matchId, a, b, walkover) { await run(client().rpc('comp_record_result', { p_match: matchId, p_score_a: a, p_score_b: b, p_walkover: walkover || null })); },
+    async compSetPlayBy(compId, round, date) { await run(client().rpc('comp_set_play_by', { p_comp: compId, p_round: round, p_date: date || null })); },
+    async compExtend(matchId, date) { await run(client().rpc('comp_extend_match', { p_match: matchId, p_date: date || null })); },
+    async compUpdate(compId, name, notes, emailsOn) { await run(client().rpc('comp_update', { p_comp: compId, p_name: name, p_notes: notes, p_emails_on: emailsOn })); },
+    async compDelete(compId) { await run(client().rpc('comp_delete', { p_comp: compId })); },
+
     async dbVersion() {
       try {
         const { data, error } = await client().from('app_settings').select('value').eq('key', 'db_version').limit(1);
@@ -211,6 +246,7 @@
       if ('active' in patch) p.active = patch.active;
       if ('name' in patch) p.full_name = patch.name;
       if ('nickname' in patch) p.nickname = patch.nickname;
+      if ('role' in patch) p.role = patch.role;
       await updateOne('members', id, p);
     },
     async importMembers(rows, apply) {
