@@ -16,7 +16,7 @@ const URL = 'http://127.0.0.1:8765/test/index.html';
   await pg.screenshot({ path: SP + '/shots/01-signin.png' });
   await step('stranger refused', async () => { await pg.fill('#em', 'who@nowhere.com'); await pg.click('form[data-f=email] button'); await expectText("isn't on the member list"); });
   await step('wrong code refused', async () => { await pg.fill('#em', 'alex@example.com'); await pg.click('form[data-f=email] button'); await pg.waitForSelector('#code'); await pg.fill('#code', '111111'); await pg.click('form[data-f=code] button'); await expectText("didn't work"); });
-  await step('sign in alex', async () => { await pg.fill('#code', '123456'); await pg.click('form[data-f=code] button'); await expectText('MARKETPLACE'); });
+  await step('sign in alex', async () => { await pg.fill('#code', '123456'); await pg.click('form[data-f=code] button'); await expectText('THIS WEEK AT THE CLUB'); await pg.click('.bnav [data-h="#market"]'); await expectText('MARKET'); });
   await pg.screenshot({ path: SP + '/shots/02-browse.png' });
   await step('sold shows ribbon, available count excludes it', async () => { await expectText('SOLD'); const t = await text(); if (!/\b3 available/.test(t)) throw new Error('count: ' + (t.match(/\d+ available/) || [])[0]); });
   await step('unanswered banner', async () => { await expectText('1 question on your listings needs an answer'); });
@@ -38,7 +38,7 @@ const URL = 'http://127.0.0.1:8765/test/index.html';
   await step('photo shown whole, opens full screen', async () => { const fitMode = await pg.$eval('.gallery .main img.fg', (e) => getComputedStyle(e).objectFit); if (fitMode !== 'contain') throw new Error('object-fit ' + fitMode); await pg.click('.gallery .main'); await pg.waitForSelector('.viewer img'); await pg.screenshot({ path: SP + '/shots/03b-viewer.png' }); await pg.keyboard.press('Escape'); await pg.waitForSelector('.viewer', { state: 'detached' }); const cardFit = await pg.evaluate(() => { location.hash = '#market'; return true; }); await pg.waitForSelector('.card .thumb img.fg'); const cf = await pg.$eval('.card .thumb img.fg', (e) => getComputedStyle(e).objectFit); if (cf !== 'contain') throw new Error('card ' + cf); await pg.goBack(); await pg.waitForSelector('.gallery .main'); });
   await step('edit listing', async () => { await pg.click('text=Edit'); await pg.fill('#f-title', 'Bowls measure and chalk set'); await pg.click('form[data-f=post] .btn.go'); await expectText('Changes saved'); await expectText('Bowls measure and chalk set'); });
   await step('mark sold', async () => { await pg.click('[data-a=sold]'); await expectText('Marked as sold'); await expectText('This listing comes down on'); });
-  await step('extend reactivates', async () => { await pg.click('.iconbtn[data-h="#mine"]'); await pg.click('.lrow:has-text("chalk set") [data-a=extend]'); await pg.click('[data-a=doextend]'); await expectText('Now showing until'); });
+  await step('extend reactivates', async () => { await pg.evaluate(() => { location.hash = '#mine'; }); await pg.click('.lrow:has-text("chalk set") [data-a=extend]'); await pg.click('[data-a=doextend]'); await expectText('Now showing until'); });
   await step('bowlers post', async () => {
     await pg.click('.btn.go[data-h="#new"]'); await pg.click('[data-s=bowlers]');
     const d = new Date(Date.now() + 4 * 864e5); const ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -54,15 +54,94 @@ const URL = 'http://127.0.0.1:8765/test/index.html';
   await step('answered question cannot be edited, only deleted', async () => { const id = await pg.evaluate(() => window.__mock.listings().find((x) => x.title === 'Esky').id); await pg.goto(URL + '#listing-' + id); await expectText('Yes, pick up any time.'); const q = '.q:has-text("Is it still free?")'; const ed = await pg.$$eval(q + ' [data-a=editq]', (e) => e.length); const del = await pg.$$eval(q + ' [data-a=askdelq]', (e) => e.length); if (ed || !del) throw new Error('edit=' + ed + ' delete=' + del); const back = await pg.evaluate(() => window.__mock.listings().find((x) => x.title.startsWith('Henselite')).id); await pg.goto(URL + '#listing-' + back); await expectText('Would you take $90?'); });
   await step('delete own question asks first', async () => { await pg.click('.q:has-text("$90") [data-a=askdelq]'); await expectText('Delete this question?'); await pg.click('[data-a=delq]'); await expectText('Question deleted'); const gone = await pg.evaluate(() => !document.body.innerText.includes('$90?')); if (!gone) throw new Error('still shown'); });
   await step('seller edits own answer', async () => { const id = await pg.evaluate(() => window.__mock.listings().find((x) => x.title === 'Lemon marmalade').id); await pg.goto(URL + '#listing-' + id); await pg.click('[data-a=edita]'); await pg.fill('form[data-f=edita] input', 'Yes, about five jars left.'); await pg.click('form[data-f=edita] .btn.primary'); await expectText('Answer updated'); await expectText('about five jars left'); await expectText('(edited)'); });
-  await step('profile: invalid nickname refused', async () => { await pg.click('.iconbtn[data-h="#profile"]'); await pg.waitForSelector('#f-nick'); await pg.fill('#f-nick', 'x'); await pg.click('form[data-f=nickname] .btn.go'); await expectText('Use 2 to 30 letters'); });
+  await step('profile: invalid nickname refused', async () => { await pg.click('[data-h="#profile"]:visible'); await pg.waitForSelector('#f-nick'); await pg.fill('#f-nick', 'x'); await pg.click('form[data-f=nickname] .btn.go'); await expectText('Use 2 to 30 letters'); });
   await step('profile: set nickname shows on posts', async () => { await pg.fill('#f-nick', 'Tiger'); await pg.click('form[data-f=nickname] .btn.go'); await expectText('Tiger (Alex M.)'); const id = await pg.evaluate(() => window.__mock.listings().find((x) => x.title.startsWith('Henselite')).id); await pg.goto(URL + '#listing-' + id); await expectText('Tiger (Alex M.)'); });
   await pg.screenshot({ path: SP + '/shots/r1-listing.png', fullPage: true });
-  await step('version shows and opens What\'s new', async () => { await expectText('Version 1.2'); await pg.click('.ver [data-h="#whatsnew"]'); await expectText("WHAT'S NEW"); await expectText('VERSION 1.1'); await expectText('Tap the photo on a listing'); });
+  await step('what\'s on: calendar by day, filters, event, add to calendar', async () => {
+    await pg.goto(URL + '#whatson'); await pg.waitForSelector('.agenda .ev'); await expectText('TODAY'); await expectText('Twilight social bowls');
+    const all = await pg.$$eval('.agenda .ev', (e) => e.length);
+    await pg.click('[data-a=calf][data-k=social]'); const soc = await pg.$$eval('.agenda .ev', (e) => e.map((x) => x.innerText));
+    if (!soc.length || soc.some((s) => !/Social/.test(s)) || soc.length >= all) throw new Error('filter ' + soc.length + '/' + all);
+    await pg.click('[data-a=calf][data-k=all]'); await pg.click('.ev:has-text("Club closed")'); await expectText('all day');
+    await pg.click('[data-h="#whatson"]'); await pg.click('.ev:has-text("Trivia")'); await expectText('6:30pm to 10pm');
+    const fs = require('fs'); const [dl] = await Promise.all([pg.waitForEvent('download'), pg.click('[data-a=addcal]')]);
+    const ics = fs.readFileSync(await dl.path(), 'utf8'); if (!/BEGIN:VEVENT[\s\S]*SUMMARY:Trivia night/.test(ics) || !/\r\n/.test(ics)) throw new Error('ics');
+    if (await pg.$('.calmod')) throw new Error('member sees moderator panel');
+    await pg.goto(URL + '#event-nope'); await expectText("isn't on the calendar any more");
+  });
+  await step('comps: member sees their match, enters a result once, draw moves on', async () => {
+    await pg.click('.bnav [data-h="#comps"]'); await pg.waitForSelector('.compcard'); await expectText('YOUR MATCHES'); await expectText('Semi-finals');
+    if (await pg.$('[data-h="#comp-new"]')) throw new Error('member sees New competition');
+    await pg.click('.mlist .mrow'); await pg.waitForSelector('form[data-f=result]');
+    await pg.fill('#rs-a', '15'); await pg.fill('#rs-b', '15'); await pg.click('form[data-f=result] button'); await expectText("can't end level");
+    await pg.fill('#rs-a', '21'); await pg.fill('#rs-b', '18'); await pg.click('form[data-f=result] button'); await expectText('Result saved'); await expectText('21 – 18');
+    if (await pg.$('form[data-f=result]')) throw new Error('player can still change the result');
+    await pg.click('.back'); await pg.waitForSelector('.bracket'); const fin = await pg.$eval('.rcol:last-child .m', (e) => e.innerText); if (!/Alex M\./.test(fin)) throw new Error('final: ' + fin);
+    await pg.click('[data-a=comptab][data-t=dates]'); if (await pg.$('#pb-1')) throw new Error('member can edit dates');
+  });
+  await step('home: next match, book it, marker needed shows; volunteer to mark another match', async () => {
+    await pg.click('.bnav [data-h="#home"]'); await expectText('THIS WEEK AT THE CLUB'); await expectText('MARKERS NEEDED'); await expectText('COME AND WATCH');
+    const d = new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10);
+    await pg.goto(URL + '#comps'); await pg.waitForSelector('.compcard'); await pg.click('.compcard'); await pg.click('[data-a=comptab][data-t=draw]');
+    await pg.click('.rcol:first-child .m:has-text("Kerry")'); await pg.waitForSelector('.matchcard'); if (await pg.$('form[data-f=book]')) throw new Error('non-player can book');
+    await pg.click('[data-a=volunteer]'); await expectText('Thank you!'); await expectText('(you) are marking');
+    await pg.click('[data-a=unmark]'); await expectText('Markers needed again'); await expectText('Marker needed');
+    await pg.click('[data-a=volunteer]'); await expectText('(you) are marking');
+    await pg.click('.bnav [data-h="#home"]'); await expectText('Every booked match has a marker');
+    await pg.click('.bnav [data-h="#whatson"]'); await expectText('Dev P. v Kerry W.');
+    await pg.click('.bnav [data-h="#profile"]'); await expectText('My listings'); await expectText('MY PROFILE');
+  });
+  await step('version shows and opens What\'s new', async () => { await expectText('Version 2.0'); await pg.click('.ver [data-h="#whatsnew"]'); await expectText("WHAT'S NEW"); await expectText('VERSION 1.2'); await expectText("New What's on page"); });
   await step('sign out asks first; cancel keeps you in', async () => { await pg.goto(URL + '#profile'); await pg.click('main [data-a=asksignout]'); await expectText('Sign out of the Depot?'); await pg.click('[data-a=nosignout]'); const stillIn = await pg.$('.band'); if (!stillIn) throw new Error('signed out'); });
   await pg.goto(URL + '#profile'); await pg.waitForSelector('#f-nick'); await pg.screenshot({ path: SP + '/shots/r1-profile.png', fullPage: true });
   await step('sign out', async () => { await pg.goto(URL + '#profile'); await pg.click('main [data-a=asksignout]'); await pg.click('[data-a=signout]'); await pg.waitForSelector('#em'); });
   await step('sign in moderator', async () => { await pg.fill('#em', 'mod@example.com'); await pg.click('form[data-f=email] button'); await pg.fill('#code', '123456'); await pg.click('form[data-f=code] button'); await pg.waitForSelector('.iconbtn[data-h="#mod"]'); });
   await step('no database warning when versions match', async () => { const w = await pg.$('.dbwarn'); if (w) throw new Error('warning shown'); });
+  await step('mod sees calendar connection and can update now', async () => {
+    await pg.goto(URL + '#whatson'); await pg.waitForSelector('.calmod'); await expectText('TBC Members (TEST)');
+    await pg.click('[data-a=calsync]'); await expectText('Asked Google for the latest');
+    await pg.evaluate(() => { window.__mockCal = { calendar_status: 'Google refused the calendar address (HTTP 404).' }; });
+    await pg.goto(URL + '#mine'); await pg.evaluate(() => { location.hash = '#whatson'; });
+  });
+  await step('convenor: new competition from a list (random draw with byes)', async () => {
+    await pg.goto(URL + '#comp-new'); await pg.waitForSelector('#nc-name'); await pg.fill('#nc-name', 'Club Pairs'); await pg.selectOption('#nc-disc', 'pairs');
+    await pg.fill('#nc-text', 'Alex Morgan & Jo Sutherland\nSam Lee & Pat Kelley\nDev P & Kerry W'); await pg.click('[data-a=nccheck]'); await pg.waitForSelector('.drawlist');
+    await expectText('Did you mean Pat Kelly?'); const items = await pg.$$eval('.drawlist li', (l) => l.map((x) => x.innerText)); if (items.length !== 2 || !items.some((x) => /Bye/.test(x))) throw new Error('draw ' + items);
+    await pg.uncheck('#nc-emails'); await pg.click('[data-a=nccreate]'); await pg.waitForSelector('.bracket'); await expectText('CLUB PAIRS'); await expectText('Emails to players are off');
+  });
+  await step('convenor: ready-made draw with handicaps; unknown name blocks create', async () => {
+    await pg.goto(URL + '#comp-new'); await pg.waitForSelector('#nc-name'); await pg.click('[data-a=ncmode][data-m=import]'); await pg.fill('#nc-name', 'Handicap Singles'); await pg.check('#nc-hc');
+    await pg.fill('#nc-text', 'round,match,player_a,player_b,handicap_a,handicap_b\n1,1,Alex Morgan,Sam Lee,4,0\n1,2,Jo Sutherland,BYE,1,\n1,3,Pat Kelly,Nobody Atall,3,6\n1,4,Kerry Wong,Gus Doyle,8,2');
+    await pg.click('[data-a=nccheck]'); await expectText('Not found'); if (!(await pg.$eval('[data-a=nccreate]', (b) => b.disabled))) throw new Error('create allowed with unknown name');
+    await pg.selectOption('.nrow:has-text("Nobody") select', { label: 'Dev Patel' }); await pg.uncheck('#nc-emails'); await pg.click('[data-a=nccreate]'); await pg.waitForSelector('.bracket');
+    const qf = await pg.$eval('.rcol:first-child', (e) => e.innerText); if (!/Alex M\.\)?\s*\(4\)/.test(qf) || !/Bye/.test(qf)) throw new Error('qf ' + JSON.stringify(qf));
+  });
+  await step('convenor: walkover, correction is logged, play-by extension', async () => {
+    await pg.click('.rcol:first-child .m:has-text("Kerry")'); await pg.waitForSelector('#wo'); await pg.selectOption('#wo', { label: 'Gus D.' }); await pg.click('[data-a=walkover]'); await expectText('Walkover to Gus D.');
+    await pg.waitForSelector('form[data-f=result]'); await pg.fill('#rs-a', '21'); await pg.fill('#rs-b', '9'); await pg.click('form[data-f=result] button'); await expectText('21 – 9'); await expectText('CHANGES'); await expectText('Walkover to Gus D. → ');
+    await pg.click('.back'); await pg.click('.rcol:first-child .m:has-text("Pat K.")'); await pg.waitForSelector('#ext'); await pg.fill('#ext', '2027-03-01'); await pg.click('[data-a=mextend]'); await expectText('Extended');
+  });
+  await step('convenor: book a match with a marker, assign one, cancel booking', async () => {
+    await pg.waitForSelector('form[data-f=book]'); const d = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
+    await pg.fill('#bk-d', d); await pg.fill('#bk-t', '13:00'); await pg.fill('#bk-r', '2'); await pg.click('form[data-f=book] button.primary'); await expectText('Booked. Everyone');
+    await expectText('rink 2'); await pg.waitForSelector('#as-m option[value="m-gus"]', { state: 'attached' }); await pg.selectOption('#as-m', 'm-gus'); await pg.click('[data-a=assignmarker]'); await expectText('Gus D.');
+    await pg.click('[data-a=bookcancel]'); await expectText('Booking cancelled'); await pg.waitForSelector('form[data-f=book]');
+  });
+  await step('convenor: handicaps paste list and inline edit', async () => {
+    await pg.goto(URL + '#handicaps'); await pg.waitForSelector('.hctable'); await pg.fill('#hcpaste', 'name,handicap\nAlex Morgan,5\nJo Sutherlnd,2\nSam Lee,abc');
+    await pg.click('[data-a=hccheck]'); await expectText("isn't a valid handicap"); await pg.click('[data-a=hcapply]'); await expectText('2 handicaps changed');
+    const v = await pg.$eval('input[data-hc="m-alex"]', (e) => e.value); if (v !== '5') throw new Error('alex ' + v);
+    await pg.fill('input[data-hc="m-sam"]', '3'); await pg.press('input[data-hc="m-sam"]', 'Tab'); await expectText('Handicap saved for Sam Lee');
+  });
+  await step('convenor: delete a competition asks first', async () => {
+    await pg.goto(URL + '#comps'); await pg.click('.compcard:has-text("Club Pairs")'); await pg.click('[data-a=askcompdel]'); await expectText("can't be undone"); await pg.click('[data-a=compdel]'); await expectText('Competition deleted');
+    if ((await pg.innerText('body')).includes('CLUB PAIRS')) throw new Error('still listed');
+  });
+  await step('moderator makes a member a convenor', async () => {
+    await pg.goto(URL + '#mod'); await pg.click('[data-t=members]'); await pg.selectOption('select[data-role="m-jo"]', 'convenor'); await expectText('Role changed to convenor');
+    const role = await pg.evaluate(() => window.__mock.members.find((m) => m.id === 'm-jo').role); if (role !== 'convenor') throw new Error('role ' + role);
+    await pg.click('[data-t=reports]');
+  });
   await step('mod reports', async () => { await pg.click('.iconbtn[data-h="#mod"]'); await expectText('Reports (2)'); await expectText('Test report'); await pg.screenshot({ path: SP + '/shots/05-mod.png', fullPage: true }); await pg.click('.lrow:has-text("Esky") [data-a=hide]'); await expectText('Listing hidden'); await pg.click('.lrow:has-text("Esky") [data-a=dismiss]'); await expectText('Report dismissed'); await expectText('Reports (1)'); });
   await step('mod sees and clears a nickname', async () => { await pg.click('.iconbtn[data-h="#mod"]'); await pg.click('[data-t=members]'); await expectText('Nickname: Tiger'); await pg.screenshot({ path: SP + '/shots/r1-members.png', fullPage: true }); await pg.click('[data-a=asknick]'); await pg.click('[data-a=clearmembernick]'); await expectText('Nickname cleared'); const n = await pg.evaluate(() => document.body.innerText.includes('Nickname: Tiger')); if (n) throw new Error('still shown'); });
   await step('mod members add/remove', async () => { await pg.click('[data-t=members]'); await pg.fill('#nm-name', 'Chris Taylor'); await pg.fill('#nm-email', 'chris@example.com'); await pg.click('form[data-f=addmember] button'); await expectText('Chris Taylor added'); await pg.fill('#msearch', 'jo'); await pg.click('[data-a=askrmmember]'); await pg.click('[data-a=rmmember]'); await expectText('Jo Sutherland removed'); await pg.fill('#msearch', ''); });
@@ -77,7 +156,7 @@ const URL = 'http://127.0.0.1:8765/test/index.html';
   const p2 = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
   p2.on('pageerror', (e) => errors.push('pageerror(desktop): ' + e.message));
   await p2.goto(URL); await p2.fill('#em', 'alex@example.com'); await p2.click('form[data-f=email] button'); await p2.fill('#code', '123456'); await p2.click('form[data-f=code] button');
-  await p2.waitForSelector('.grid'); await p2.screenshot({ path: SP + '/shots/07-desktop.png' });
+  await p2.waitForSelector('.hgrid'); await p2.screenshot({ path: SP + '/shots/07-desktop.png' });
   await step('desktop header sign-out asks first', async () => { await p2.click('.iconbtn[data-a=asksignout]'); await p2.waitForFunction(() => document.body.innerText.includes('Sign out of the Depot?'), null, { timeout: 4000 }); await p2.click('[data-a=signout]'); await p2.waitForSelector('#em'); });
   console.log('ERRORS:', errors.length ? errors.join('\n') : 'none');
   await b.close();

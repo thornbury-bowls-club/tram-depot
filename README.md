@@ -13,6 +13,7 @@ finding bowlers and sharing social events.
 | `test/` | Automated browser tests that run the site against a pretend database (`db-mock.js`). |
 | `email/` | The launch email and its images. |
 | `poster/` | The Guest Register QR poster. |
+| `google/` | Optional Google Apps Script that copies Depot match bookings into the club's Google Calendar. |
 | `.github/workflows/` | The twice-weekly keep-awake job. |
 | `CHANGELOG.md` | What changed in each release, and how version numbers work. |
 
