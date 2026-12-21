@@ -32,7 +32,19 @@ and on the site's "What's new" page (`site/version.js`).
   - Emails: when a match is drawn, 7 days and 2 days before its play-by date (daily job), and on corrections.
     Each competition can have emails switched off (for practice or test competitions).
   - New **convenor** role, set by moderators on the Members page. Moderators can do everything a convenor can.
-- Phones: bottom navigation bar (Market, What's on, Comps, My listings, Me).
+- **Home**: "This week at the club": your next match (book it, play-by countdown), What's on this week,
+  Come and watch (booked matches), Markers needed, New in the marketplace.
+- **Match bookings**: a player or convenor books the agreed date, time and rink (not after the play-by date
+  unless a convenor); everyone in the match is emailed about bookings, changes and cancellations.
+  Booked matches appear on Home and What's on, with "Add to my calendar".
+- **Markers**: tick "We need a marker" when booking (or request later). Any other member taps "I can mark";
+  the marker can withdraw; convenors can assign or remove one. Emails to the players and marker, and a
+  reminder to the marker the day before.
+- **Google Calendar (optional)**: `google/depot-bookings-to-calendar.gs`, a Google Apps Script that copies
+  bookings into the club's Google Calendar every 15 minutes (set-up in `google/README.md`). It reads
+  `comp_bookings_feed` with a private token; the Depot's own calendar sync skips those events (`#depot`).
+- The logo now reads "Thornbury Bowls Club" (no longer "Marketplace"); the Depot is the members' hub.
+- Phones: bottom navigation bar (Home, What's on, Comps, Market, Me); My listings moved to the Me page.
 - **Database:** re-run `supabase/01_setup.sql` (database version 2.0), then save the calendar's secret
   address with `supabase/03_secrets.sql`.
 

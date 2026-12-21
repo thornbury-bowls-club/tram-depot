@@ -1,4 +1,4 @@
-/* The Tram Depot · Thornbury Bowls Club Marketplace
+/* The Tram Depot · Thornbury Bowls Club members' hub
    Screens and interactions. Data comes from window.DepotDB (db.js). */
 (function () {
   'use strict';
@@ -10,6 +10,7 @@
 
   /* ---------- icons and placeholder artwork ---------- */
   const ICON = {
+    home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg>',
     cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
     trophy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 21h8"/></svg>',
     close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
@@ -72,7 +73,7 @@
     modTab: 'reports', csv: '', csvMsg: '', csvRows: null, csvPreview: null, nm: { name: '', email: '' }, nmErr: '', ms: '', rmConfirm: null,
     listings: [], urls: {}, members: [], reports: [], loadErr: '', dbVersion: undefined,
     events: null, eventsAt: 0, calInfo: {}, calFilter: 'all', calDays: 42, evId: null,
-    comps: null, compsAt: 0, compId: null, matchId: null, compTab: 'draw', compEdit: null, mlog: null, dir: null, nc: null, hq: '', hcText: '', hcPreview: null
+    bookEdit: null, comps: null, compsAt: 0, compId: null, matchId: null, compTab: 'draw', compEdit: null, mlog: null, dir: null, nc: null, hq: '', hcText: '', hcPreview: null
   };
   try { S.sort = JSON.parse(localStorage.getItem('depot-sort') || '{}') || {}; } catch (e) { S.sort = {}; }
   try { S.signEmail = localStorage.getItem('depot-email') || ''; } catch (e) { /* private mode */ }
@@ -182,18 +183,23 @@
       else if (h === 'comp-new') { S.view = 'compnew'; if (!S.nc) S.nc = newCompState(); if (isConv() && !S.dir) { render(); await loadDir(); } }
       else if (h === 'handicaps') { S.view = 'handicaps'; S.hcPreview = null; if (isConv()) { render(); await loadDir(); } }
       else if (h.startsWith('comp-')) { if (S.compId !== h.slice(5)) S.compTab = 'draw'; S.view = 'comp'; S.compId = h.slice(5); S.compEdit = null; }
-      else { S.view = 'match'; S.matchId = h.slice(6); S.mlog = null; }
+      else { S.view = 'match'; S.matchId = h.slice(6); S.mlog = null; S.bookEdit = null; if (isConv() && !S.dir) await loadDir(); }
       if (!S.comps) render();
       await loadComps();
       if (S.view === 'match' && isConv()) { try { S.mlog = await db.compLog(S.matchId); } catch (e) { S.mlog = null; } }
     }
     else if (h === 'whatson' || h.startsWith('event-')) {
       S.view = h === 'whatson' ? 'calendar' : 'event'; S.evId = h === 'whatson' ? null : h.slice(6);
-      if (!S.events || Date.now() - S.eventsAt > 5 * 60e3) { render(); await loadEvents(); }
+      if (!S.events || Date.now() - S.eventsAt > 5 * 60e3) { render(); await Promise.all([loadEvents(), loadComps()]); } else await loadComps();
     }
     else if (h === 'mod' && isMod()) { S.view = 'mod'; try { await loadModData(); } catch (e) { fail(e); } }
     else if (h === 'new') S.view = 'choose';
     else if (h === 'post' && S.form) S.view = 'form';
+    else if (h === '' || h === 'home') {
+      S.view = 'home';
+      if (!S.comps || !S.events) render();
+      await Promise.all([loadComps(), (!S.events || Date.now() - S.eventsAt > 5 * 60e3) ? loadEvents() : null]);
+    }
     else { if (SECTIONS.some((s) => s.id === h)) S.tab = h; S.view = 'browse'; }
     render();
     window.scrollTo(0, 0);
@@ -206,22 +212,22 @@
     const ta = toAnswer().length;
     return '<header class="band"><div class="wrap">' +
       '<div class="band-top">' +
-      '<button class="brand" data-a="home" aria-label="The Tram Depot home"><img class="crest" src="' + CREST + '" alt="Thornbury Bowls Club crest"><span style="min-width:0"><span class="sign">The Tram Depot</span><span class="sign-sub">Thornbury Bowls Club Marketplace</span></span></button>' +
+      '<button class="brand" data-a="nav" data-h="#home" aria-label="The Tram Depot home"><img class="crest" src="' + CREST + '" alt="Thornbury Bowls Club crest"><span style="min-width:0"><span class="sign">The Tram Depot</span><span class="sign-sub">Thornbury Bowls Club</span></span></button>' +
       '<div class="who">' +
       (isMod() ? '<button class="iconbtn ' + (S.view === 'mod' ? 'on' : '') + '" data-a="nav" data-h="#mod">' + ICON.shield + '<span class="lbl">Moderate</span>' + (S.reports.length ? '<span class="badge">' + S.reports.length + '</span>' : '') + '</button>' : '') +
       '<button class="iconbtn navdup ' + (S.view === 'mine' ? 'on' : '') + '" data-a="nav" data-h="#mine" aria-label="My listings' + (ta ? ', ' + ta + ' questions to answer' : '') + '">' + ICON.list + '<span class="lbl">My listings</span>' + (ta ? '<span class="badge">' + ta + '</span>' : '') + '</button>' +
       '<button class="iconbtn navdup ' + (S.view === 'profile' ? 'on' : '') + '" data-a="nav" data-h="#profile" aria-label="My profile" title="My profile">' + ICON.user + '<span class="lbl">Profile</span></button>' +
       '<button class="iconbtn" data-a="asksignout" aria-label="Sign out" title="Sign out">' + ICON.signout + '</button>' +
       '</div></div>' + signoutBar() + dbBanner() +
-      (S.view === 'browse' || S.view === 'calendar' || COMPV.includes(S.view) ? '<nav class="tabs' + (S.view === 'browse' ? '' : ' hubonly') + '" role="tablist" aria-label="Sections">' + SECTIONS.map((s) => '<button class="tab" role="tab" aria-selected="' + (S.view === 'browse' && S.tab === s.id) + '" data-a="nav" data-h="#' + s.id + '"><span class="tl">' + s.name + '</span><span class="ts">' + (s.short || s.name) + '</span><span class="n">' + counts[s.id] + '</span></button>').join('') +
+      (S.view === 'browse' || S.view === 'calendar' || S.view === 'home' || COMPV.includes(S.view) ? '<nav class="tabs' + (S.view === 'browse' ? '' : ' hubonly') + '" role="tablist" aria-label="Sections"><button class="tab hub" role="tab" aria-selected="' + (S.view === 'home') + '" data-a="nav" data-h="#home">Home</button>' + SECTIONS.map((s) => '<button class="tab" role="tab" aria-selected="' + (S.view === 'browse' && S.tab === s.id) + '" data-a="nav" data-h="#' + s.id + '"><span class="tl">' + s.name + '</span><span class="ts">' + (s.short || s.name) + '</span><span class="n">' + counts[s.id] + '</span></button>').join('') +
         '<button class="tab hub" role="tab" aria-selected="' + (S.view === 'calendar') + '" data-a="nav" data-h="#whatson">What\'s on</button><button class="tab hub" role="tab" aria-selected="' + COMPV.includes(S.view) + '" data-a="nav" data-h="#comps">Comps</button></nav>' : '') +
       '</div></header>';
   }
   const COMPV = ['comps', 'comp', 'match', 'compnew', 'handicaps'];
   function bottomNav() {
     const ta = toAnswer().length, v = S.view;
-    const items = [['#' + S.tab, 'Market', 'tag', v === 'browse' || v === 'detail' || v === 'choose' || v === 'form'], ['#whatson', 'What\'s on', 'cal', v === 'calendar' || v === 'event'],
-      ['#comps', 'Comps', 'trophy', COMPV.includes(v)], ['#mine', 'My listings', 'list', v === 'mine', ta], ['#profile', 'Me', 'user', v === 'profile' || v === 'whatsnew']];
+    const items = [['#home', 'Home', 'home', v === 'home'], ['#whatson', 'What\'s on', 'cal', v === 'calendar' || v === 'event'], ['#comps', 'Comps', 'trophy', COMPV.includes(v)],
+      ['#' + S.tab, 'Market', 'tag', v === 'browse' || v === 'detail' || v === 'choose' || v === 'form'], ['#profile', 'Me', 'user', v === 'profile' || v === 'whatsnew' || v === 'mine' || v === 'mod', ta]];
     return '<nav class="bnav" aria-label="Main">' + items.map((x) => '<button data-a="nav" data-h="' + x[0] + '"' + (x[3] ? ' aria-current="page"' : '') + '>' + ICON[x[2]] + '<span>' + x[1] + '</span>' + (x[4] ? '<span class="badge">' + x[4] + '</span>' : '') + '</button>').join('') + '</nav>';
   }
   const signoutBar = () => S.askSignout
@@ -561,6 +567,7 @@
       (isConv() ? '<div class="erow" style="gap:8px"><button class="btn small" data-a="nav" data-h="#handicaps">Handicaps</button><button class="btn small primary" data-a="nav" data-h="#comp-new">' + ICON.plus + 'New competition</button></div>' : '') + '</div>' +
       (mine.length ? '<section class="stack" style="gap:8px;margin-bottom:22px"><h2 class="sec-h">Your matches</h2><div class="panel mlist">' + mine.join('') + '</div></section>' : '') +
       (over.length ? '<section class="stack" style="gap:8px;margin-bottom:22px"><h2 class="sec-h">Overdue matches</h2><div class="panel mlist">' + over.join('') + '</div><p class="note" style="margin:0">Only convenors see this. Open a match to extend its play-by date or award a walkover.</p></section>' : '') +
+      (markersNeeded().length ? '<section class="stack" style="gap:8px;margin-bottom:22px"><h2 class="sec-h">Markers needed</h2><div class="panel mlist">' + markersNeeded().map(markerRow).join('') + '</div></section>' : '') +
       '<section class="stack" style="gap:8px"><h2 class="sec-h">In progress</h2>' + (running.length ? '<div class="compgrid">' + running.map(compCard).join('') + '</div>' : '<div class="empty panel"><b>No competitions running</b>' + (isConv() ? '<span>Set one up with New competition.</span>' : '<span>Draws appear here once the convenor sets them up.</span>') + '</div>') + '</section>' +
       (done.length ? '<section class="stack" style="gap:8px;margin-top:22px"><h2 class="sec-h">Finished</h2><div class="compgrid">' + done.map(compCard).join('') + '</div></section>' : '') +
       '</div></main>';
@@ -630,9 +637,9 @@
       '<div class="vs">' + side(m.a) + '<span class="x">v</span>' + (m.bye ? '<span class="pl">Bye</span>' : side(m.b)) + '</div>' +
       (m.winner && !m.bye ? '<p class="score">' + (m.walkover ? 'Walkover to ' + esc(entryText(c, m.winner)) : esc(m.scoreA + ' – ' + m.scoreB)) + '</p><p class="note" style="text-align:center;margin:0">' + esc(entryText(c, m.winner)) + ' ' + (m.round === c.rounds ? 'won the final' : 'go' + (entryOf(c, m.winner).names.length > 1 ? '' : 'es') + ' through to the ' + esc(roundName(c, m.round + 1).toLowerCase())) + (m.resultBy ? '. Entered by ' + esc(m.resultBy) : '') + (m.resultBy && /\.$/.test(m.resultBy) ? '' : '.') + '</p>' : '') +
       (m.bye ? '<p class="note" style="text-align:center;margin:0">' + esc(entryText(c, m.a)) + ' go' + (entryOf(c, m.a).names.length > 1 ? '' : 'es') + ' straight through.</p>' : '') +
-      (!m.winner && !m.bye && m.a && m.b && mine && pb ? '<p class="note" style="text-align:center;margin:0">Arrange a time with your opponent' + (pb ? ' and play by <b>' + pbLabel(pb) + '</b>' : '') + '. Either of you can enter the result.</p>' : '') +
+      (!m.winner && !m.bye && m.a && m.b && mine && pb && !m.bookedAt ? '<p class="note" style="text-align:center;margin:0">Arrange a time with your opponent' + (pb ? ' and play by <b>' + pbLabel(pb) + '</b>' : '') + '. Either of you can enter the result.</p>' : '') +
       ((!m.a || !m.b) && !m.bye ? '<p class="note" style="text-align:center;margin:0">Waiting for an earlier match.</p>' : '') +
-      '</article>' + form + ext + log + '</div></main>';
+      '</article>' + bookingHTML(c, m) + form + ext + log + '</div></main>';
   }
 
   /* --- names typed or pasted by a convenor → members --- */
@@ -788,6 +795,112 @@
       '</div></div></main>';
   }
 
+  /* ---------- Home: this week at the club ---------- */
+  const COMP_HOURS = 3;
+  function bookedMatches() {
+    const out = [];
+    (S.comps || []).forEach((c) => c.matches.forEach((m) => { if (m.bookedAt && !m.bye) out.push({ c, m }); }));
+    return out.sort((a, b) => a.m.bookedAt - b.m.bookedAt);
+  }
+  const matchTitle = (c, m) => c.name + ' ' + roundName(c, m.round).replace('Quarter-finals', 'QF').replace('Semi-finals', 'SF') + ': ' + entryText(c, m.a) + ' v ' + entryText(c, m.b);
+  function matchEvents() {
+    return bookedMatches().map(({ c, m }) => ({ id: 'm-' + m.id, matchId: m.id, uid: 'match-' + m.id, start: m.bookedAt, end: new Date(m.bookedAt.getTime() + COMP_HOURS * 36e5), allDay: false,
+      title: matchTitle(c, m), where: m.rink ? 'Rink ' + m.rink : '', kind: 'comp', details: m.winner ? 'Result: ' + (m.walkover ? 'walkover' : m.scoreA + ' – ' + m.scoreB) : 'Club competition. Come and watch!' }));
+  }
+  const allEvents = () => (S.events || []).concat(matchEvents()).sort((a, b) => a.start - b.start);
+  function markersNeeded() {
+    const now = Date.now();
+    return bookedMatches().filter(({ m }) => m.markerNeeded && !m.markerId && !m.winner && m.bookedAt.getTime() > now - 36e5);
+  }
+  function markerRow(x) {
+    const { c, m } = x, mine = isMine(c, m.a) || isMine(c, m.b);
+    return '<div class="mrow"><span><b>' + esc(entryText(c, m.a)) + ' v ' + esc(entryText(c, m.b)) + '</b><br><span class="meta">' + esc(whenShort(m)) + ' · ' + esc(c.name) + '</span></span>' +
+      (mine ? '<button class="btn small" data-a="nav" data-h="#match-' + m.id + '">Your match</button>' : '<button class="btn small go" data-a="volunteer" data-id="' + m.id + '"' + (S.busy ? ' disabled' : '') + '>I can mark</button>') + '</div>';
+  }
+  const whenShort = (m) => dlabel(m.bookedAt) + ', ' + tlabel(m.bookedAt) + (m.rink ? ', rink ' + m.rink : '');
+  function myNextMatch() {
+    let best = null;
+    (S.comps || []).filter((c) => c.status === 'running').forEach((c) => c.matches.forEach((m) => {
+      if (m.winner || m.bye || !(isMine(c, m.a) || isMine(c, m.b))) return;
+      const key = m.bookedAt ? m.bookedAt.getTime() : new Date((playBy(c, m) || '2999-01-01') + 'T23:00:00').getTime() + (m.a && m.b ? 0 : 1e12);
+      if (!best || key < best.key) best = { c, m, key };
+    }));
+    return best;
+  }
+  function homeView() {
+    const nm = myNextMatch(), ta = toAnswer().length, now = Date.now(), week = now + 7 * 864e5;
+    const evs = allEvents().filter((e) => e.end.getTime() > now && e.start.getTime() < week).slice(0, 6);
+    const watch = bookedMatches().filter(({ m }) => !m.winner && m.bookedAt.getTime() > now - COMP_HOURS * 36e5 && m.bookedAt.getTime() < now + 14 * 864e5).slice(0, 5);
+    const mk = markersNeeded().slice(0, 5);
+    const fresh = S.listings.filter((l) => live(l)).sort((a, b) => b.created - a.created).slice(0, 3);
+    let hero = '';
+    if (nm) {
+      const { c, m } = nm, opp = isMine(c, m.a) ? m.b : m.a, pb = playBy(c, m);
+      hero = '<section class="hero" aria-label="Your next match"><h2>Your next match</h2><div class="mine"><span class="hmeta">' + esc(c.name) + ' · ' + esc(roundName(c, m.round)) + '</span>' +
+        '<span class="big">v ' + (opp ? esc(entryText(c, opp)) : 'the winner of an earlier match') + '</span>' +
+        (m.bookedAt ? '<span>Booked <b>' + esc(whenShort(m)) + '</b>' + (m.markerNeeded ? (m.markerName ? ' · marker ' + esc(m.markerName) : ' · <b>marker still needed</b>') : '') + '</span>'
+          : (opp ? '<span>' + (pb ? '<b>Play by ' + pbLabel(pb) + '</b> · ' + (daysTo(pb) >= 0 ? daysTo(pb) + ' day' + (daysTo(pb) === 1 ? '' : 's') + ' left' : 'overdue') + ' · ' : '') + 'not booked yet</span>' : '<span>Waiting for an earlier match.</span>')) +
+        '<div class="erow" style="gap:8px"><button class="btn go" data-a="nav" data-h="#match-' + m.id + '">' + (m.bookedAt || !opp ? 'View match' : 'Book a time') + '</button><button class="btn ghost" data-a="nav" data-h="#comp-' + c.id + '">See the draw</button></div></div></section>';
+    }
+    const sec = (title, link, linkLabel, body) => '<section class="hsec"><h2 class="sec-h hrow"><span>' + title + '</span>' + (link ? '<button class="btn link" data-a="nav" data-h="' + link + '">' + linkLabel + '</button>' : '') + '</h2><div class="panel hpanel">' + body + '</div></section>';
+    return '<main><div class="wrap">' +
+      '<div class="page-h"><div><h1>This week at the club</h1><p>' + esc(dlabel(new Date())) + '. What\'s on, and what needs you.</p></div></div>' +
+      (ta ? '<button class="todo-banner" data-a="nav" data-h="#mine">' + ICON.chat + '<span>' + (ta === 1 ? '1 question' : ta + ' questions') + ' on your listings ' + (ta === 1 ? 'needs' : 'need') + ' an answer</span><span class="chev">' + ICON.chev + '</span></button>' : '') +
+      hero +
+      '<div class="hgrid">' +
+      sec('What\'s on', '#whatson', 'Calendar', evs.length ? evs.map((e) => evRow(e, true)).join('') : '<p class="note" style="margin:8px 0">Nothing on the calendar for the next 7 days.</p>') +
+      sec('Come and watch', '#comps', 'Comps', watch.length ? watch.map(({ c, m }) => '<button class="ev" data-a="nav" data-h="#match-' + m.id + '"><span class="ev-t">' + tlabel(m.bookedAt) + '<small>' + dlabel(m.bookedAt) + '</small></span><span class="ev-b"><span class="ev-title">' + esc(entryText(c, m.a)) + ' v ' + esc(entryText(c, m.b)) + '</span><span class="meta">' + esc(c.name) + ' · ' + esc(roundName(c, m.round)) + (m.rink ? ' · rink ' + esc(m.rink) : '') + '</span></span></button>').join('') : '<p class="note" style="margin:8px 0">No competition matches booked in the next two weeks.</p>') +
+      sec('Markers needed', '', '', mk.length ? mk.map(markerRow).join('') : '<p class="note" style="margin:8px 0">Every booked match has a marker. Thanks, everyone.</p>') +
+      sec('New in the marketplace', '#market', 'Browse', fresh.length ? fresh.map((l) => '<button class="li" data-a="open" data-id="' + l.id + '"><span class="tn">' + img(l.photos[0], l, true) + '</span><span><b>' + esc(l.title) + '</b><br><span class="meta">' + esc(secName(l.section)) + ' · ' + esc(ago(l.created)) + '</span></span><span class="lp">' + (l.section === 'market' ? esc(priceText(l)) : '') + '</span></button>').join('') : '<p class="note" style="margin:8px 0">No listings yet.</p>') +
+      '</div></div></main>';
+  }
+  /* booking and marker panels on the match page */
+  function bookingHTML(c, m) {
+    if (m.bye || m.winner || !m.a || !m.b) {
+      return m.bookedAt && !m.bye ? '<div class="panel stack" style="gap:6px"><h2 class="sec-h">When</h2><p style="margin:0">' + esc(whenShort(m)) + '</p>' + (m.markerName ? '<p class="note" style="margin:0">Marked by ' + esc(m.markerName) + '</p>' : '') + '</div>' : '';
+    }
+    const mine = isMine(c, m.a) || isMine(c, m.b), conv = isConv(), can = mine || conv, busy = S.busy ? ' disabled' : '';
+    const pb = playBy(c, m), editing = S.bookEdit === m.id || (!m.bookedAt && can);
+    let h = '<div class="panel stack" style="gap:12px"><h2 class="sec-h">' + (m.bookedAt ? 'Booked' : 'Book a time') + '</h2>';
+    if (m.bookedAt && !(editing && can)) {
+      h += '<p class="when">' + esc(dlabel(m.bookedAt)) + ', ' + esc(tlabel(m.bookedAt)) + (m.rink ? ' · rink ' + esc(m.rink) : '') + '</p>' +
+        '<p class="note" style="margin:0">Booked by ' + esc((m.bookedBy || 'a player').replace(/\.$/, '')) + '. Members can see it on Home and What\'s on, so come and watch.</p>' +
+        '<div class="erow" style="gap:8px"><button class="btn small" data-a="matchics">' + ICON.plus + 'Add to my calendar</button>' + (can ? '<button class="btn small" data-a="bookedit">Change</button><button class="btn small" data-a="bookcancel"' + busy + '>Cancel booking</button>' : '') + '</div>';
+    } else if (can) {
+      const d = m.bookedAt ? mp(m.bookedAt) : null;
+      const dv = d ? d.y + '-' + String(d.m).padStart(2, '0') + '-' + String(d.d).padStart(2, '0') : '';
+      const tv = d ? String(d.h).padStart(2, '0') + ':' + String(d.mi).padStart(2, '0') : '';
+      h += '<p class="note" style="margin:0">Agree a time with ' + (isMine(c, m.a) ? esc(entryText(c, m.b)) : isMine(c, m.b) ? esc(entryText(c, m.a)) : 'both sides') + ', then book it here. ' + (pb ? 'It needs to be on or before <b>' + pbLabel(pb) + '</b>. ' : '') + 'Everyone in the match is emailed.</p>' +
+        '<form class="stack" data-f="book" style="gap:10px"><div class="three"><div class="field"><label for="bk-d">Date</label><input type="date" id="bk-d" value="' + dv + '" min="' + todayIso() + '"' + (pb && !conv ? ' max="' + pb + '"' : '') + '></div>' +
+        '<div class="field"><label for="bk-t">Time</label><input type="time" id="bk-t" step="900" value="' + (tv || '10:00') + '"></div>' +
+        '<div class="field"><label for="bk-r">Rink <span class="opt">(optional)</span></label><input type="text" id="bk-r" maxlength="20" value="' + esc(m.rink) + '" placeholder="3"></div></div>' +
+        '<label class="check"><input type="checkbox" id="bk-m"' + (m.markerNeeded || !m.bookedAt ? ' checked' : '') + '> We need a marker</label>' +
+        (S.errs.book ? '<span class="err" role="alert">' + esc(S.errs.book) + '</span>' : '') +
+        '<div class="erow" style="gap:8px"><button class="btn primary"' + busy + '>' + (m.bookedAt ? 'Save changes' : 'Book it') + '</button>' + (m.bookedAt ? '<button type="button" class="btn" data-a="bookeditcancel">Cancel</button>' : '') + '</div></form>';
+    } else {
+      h += '<p class="note" style="margin:0">Not booked yet' + (pb ? '. It needs to be played by ' + pbLabel(pb) : '') + '.</p>';
+    }
+    h += '</div>';
+    if (m.bookedAt) h += markerHTML(c, m, mine, conv);
+    return h;
+  }
+  function markerHTML(c, m, mine, conv) {
+    const busy = S.busy ? ' disabled' : '', meMarker = S.me && m.markerId === S.me.id;
+    let h = '<div class="panel stack" style="gap:10px"><h2 class="sec-h">Marker</h2>';
+    if (m.markerId) {
+      h += '<p style="margin:0"><b>' + esc(m.markerName) + '</b> ' + (meMarker ? '(you) are' : 'is') + ' marking this match.</p>';
+      if (meMarker || conv) h += '<div class="erow" style="gap:8px"><button class="btn small" data-a="unmark"' + busy + '>' + (meMarker ? 'I can\'t mark any more' : 'Remove marker') + '</button></div>';
+    } else if (m.markerNeeded) {
+      h += '<p style="margin:0"><span class="tag warn">Marker needed</span></p>';
+      if (!mine) h += '<p class="note" style="margin:0">Can you help? You\'ll get a reminder the day before.</p><div class="erow"><button class="btn go" data-a="volunteer" data-id="' + m.id + '"' + busy + '>I can mark</button></div>';
+      else h += '<p class="note" style="margin:0">It\'s listed under Markers needed on Home for other members to offer. You\'ll get an email when someone does.</p><div class="erow"><button class="btn small" data-a="nomarker"' + busy + '>We don\'t need a marker</button></div>';
+    } else {
+      h += '<p class="note" style="margin:0">No marker requested.</p>' + (mine || conv ? '<div class="erow"><button class="btn small" data-a="askmarker"' + busy + '>Request a marker</button></div>' : '');
+    }
+    if (conv) h += '<div class="erow" style="gap:8px;border-top:1px solid var(--line);padding-top:10px"><select id="as-m" aria-label="Assign a marker">' + memberOptions('') + '</select><button class="btn small" data-a="assignmarker"' + busy + '>Assign</button></div>' + (S.dir ? '' : '<p class="note" style="margin:0">Loading members…</p>');
+    return h + '</div>';
+  }
+
   /* ---------- club calendar ---------- */
   const TZ = 'Australia/Melbourne';
   const KINDS = [['bowls', 'Bowls'], ['social', 'Social'], ['club', 'Club'], ['comp', 'Comp']];
@@ -812,22 +925,23 @@
     if (!i.calendar_synced_at) return 'The club calendar isn\'t connected yet.';
     return 'From the club calendar · updated ' + ago(new Date(i.calendar_synced_at));
   }
-  function evRow(e) {
-    const t = e.allDay ? 'All day' : tlabel(e.start);
-    return '<button class="ev" data-a="nav" data-h="#event-' + esc(e.id) + '"><span class="ev-t">' + t + (e.allDay && dkey(e.start) !== dkey(lastDay(e)) ? '<small>to ' + dlabel(lastDay(e), false) + '</small>' : '') + '</span>' +
+  function evRow(e, withDay) {
+    const t = e.allDay ? 'All day' : tlabel(e.start), k = dkey(e.start), today = dkey(new Date());
+    const day = withDay ? (k <= today ? 'Today' : k === dkey(new Date(Date.now() + 864e5)) ? 'Tomorrow' : dlabel(e.start)) : '';
+    return '<button class="ev" data-a="nav" data-h="' + (e.matchId ? '#match-' + esc(e.matchId) : '#event-' + esc(e.id)) + '"><span class="ev-t">' + t + (withDay ? '<small>' + day + '</small>' : e.allDay && dkey(e.start) !== dkey(lastDay(e)) ? '<small>to ' + dlabel(lastDay(e), false) + '</small>' : '') + '</span>' +
       '<span class="ev-b"><span class="ev-title"><i class="kdot k-' + esc(e.kind) + '" aria-hidden="true"></i>' + esc(e.title) + '</span><span class="meta">' + (e.where ? esc(e.where.split(',')[0]) + ' · ' : '') + kindName(e.kind) + '</span></span></button>';
   }
   function calendarView() {
     if (!S.events) return '<main><div class="wrap"><div class="empty panel"><b>Loading what\'s on…</b></div></div></main>';
     const f = S.calFilter, nowT = Date.now(), today = dkey(new Date());
     const upto = nowT + S.calDays * 864e5;
-    const list = S.events.filter((e) => e.end.getTime() > nowT && (f === 'all' || e.kind === f));
+    const list = allEvents().filter((e) => e.end.getTime() > nowT && (f === 'all' || e.kind === f));
     const shown = list.filter((e) => e.start.getTime() <= upto);
     const groups = new Map();
     shown.forEach((e) => { const k = Math.max(dkey(e.start), today); if (!groups.has(k)) groups.set(k, { d: e.start.getTime() < nowT ? new Date() : e.start, items: [] }); groups.get(k).items.push(e); });
     const tomorrow = dkey(new Date(nowT + 864e5));
     const body = shown.length ? Array.from(groups.entries()).sort((a, b) => a[0] - b[0]).map(([k, g]) =>
-      '<section class="day' + (k === today ? ' today' : '') + '"><h2>' + (k === today ? 'Today · ' : k === tomorrow ? 'Tomorrow · ' : '') + dlabel(g.d) + '</h2>' + g.items.map(evRow).join('') + '</section>').join('')
+      '<section class="day' + (k === today ? ' today' : '') + '"><h2>' + (k === today ? 'Today · ' : k === tomorrow ? 'Tomorrow · ' : '') + dlabel(g.d) + '</h2>' + g.items.map((e) => evRow(e)).join('') + '</section>').join('')
       : '<div class="empty"><b>' + (S.events.length ? 'Nothing coming up' + (f === 'all' ? '' : ' in ' + kindName(f)) : 'No events yet') + '</b><span>' + (S.events.length ? 'Try another filter.' : 'Events on the club calendar will show here.') + '</span></div>';
     const more = list.length > shown.length;
     const i = S.calInfo || {}, okStatus = !i.calendar_status || i.calendar_status === 'ok';
@@ -874,7 +988,13 @@
   function profileView() {
     const me = S.me, busy = S.busy ? ' disabled' : '';
     return '<main><div class="wrap"><button class="back" data-a="home">' + ICON.back + 'Back to browsing</button>' +
-      '<div class="page-h"><div><h1>My profile</h1><p>How you appear on the Depot.</p></div></div>' +
+      '<div class="page-h"><div><h1>Me</h1><p>Your profile, listings and tools.</p></div></div>' +
+      '<div class="panel melinks" style="max-width:640px;margin-bottom:16px">' +
+        '<button class="mrow" data-a="nav" data-h="#mine"><span>' + ICON.list + ' <b>My listings</b></span>' + (toAnswer().length ? '<span class="tag warn">' + toAnswer().length + ' to answer</span>' : '<span class="chev">' + ICON.chev + '</span>') + '</button>' +
+        (isMod() ? '<button class="mrow" data-a="nav" data-h="#mod"><span>' + ICON.shield + ' <b>Moderation</b></span>' + (S.reports.length ? '<span class="tag bad">' + S.reports.length + ' report' + (S.reports.length === 1 ? '' : 's') + '</span>' : '<span class="chev">' + ICON.chev + '</span>') + '</button>' : '') +
+        (isConv() ? '<button class="mrow" data-a="nav" data-h="#handicaps"><span>' + ICON.trophy + ' <b>Handicaps</b></span><span class="chev">' + ICON.chev + '</span></button><button class="mrow" data-a="nav" data-h="#comp-new"><span>' + ICON.plus + ' <b>New competition</b></span><span class="chev">' + ICON.chev + '</span></button>' : '') +
+      '</div>' +
+      '<h2 class="sec-h" style="margin:0 0 8px">My profile</h2>' +
       '<div class="panel stack" style="max-width:640px">' +
       '<dl class="facts"><dt>Name</dt><dd>' + esc(me.name) + '</dd><dt>Email</dt><dd style="overflow-wrap:anywhere">' + esc(me.email) + '</dd><dt>Shown as</dt><dd>' + esc(me.short) + '</dd></dl>' +
       '<form class="stack" style="gap:10px" data-f="nickname" novalidate>' +
@@ -901,7 +1021,7 @@
   function signinView() {
     const step = S.signStep, busy = S.busy ? ' disabled' : '';
     return '<div class="signin"><div class="wrap"><div class="sbox">' +
-      '<div class="slogo"><img class="c" src="' + CREST + '" alt="Thornbury Bowls Club crest"><div><span class="sign">The Tram Depot</span><span class="sign-sub" style="font-size:14px">Thornbury Bowls Club Marketplace</span></div></div>' +
+      '<div class="slogo"><img class="c" src="' + CREST + '" alt="Thornbury Bowls Club crest"><div><span class="sign">The Tram Depot</span><span class="sign-sub" style="font-size:14px">Thornbury Bowls Club</span></div></div>' +
       '<div class="scard">' +
       (step === 'email'
         ? '<h1>Sign in with your email</h1><p>Use the email address the club has on file. We\'ll send you a 6-digit code. No password needed.</p>' +
@@ -916,7 +1036,7 @@
 
   function notMemberView() {
     return '<div class="signin"><div class="wrap"><div class="sbox">' +
-      '<div class="slogo"><img class="c" src="' + CREST + '" alt="Thornbury Bowls Club crest"><div><span class="sign">The Tram Depot</span><span class="sign-sub" style="font-size:14px">Thornbury Bowls Club Marketplace</span></div></div>' +
+      '<div class="slogo"><img class="c" src="' + CREST + '" alt="Thornbury Bowls Club crest"><div><span class="sign">The Tram Depot</span><span class="sign-sub" style="font-size:14px">Thornbury Bowls Club</span></div></div>' +
       '<div class="scard"><h1>Your membership isn\'t active on the Depot</h1><p><b style="color:var(--ink)">' + esc(S.me.email) + '</b> isn\'t on the current member list. If you\'ve renewed or changed your email, contact <span class="sel">' + esc(CONTACT) + '</span> and they can update it.</p><button class="btn primary" data-a="signout">Sign out</button></div></div></div></div>';
   }
 
@@ -991,7 +1111,7 @@
     if (S.loadErr) { app.innerHTML = '<div class="signin"><div class="wrap"><div class="sbox"><div class="scard"><h1>The Depot couldn\'t load</h1><p>' + esc(S.loadErr) + '</p><button class="btn primary" data-a="reload">Try again</button></div></div></div></div>'; return; }
     if (!S.me) { app.innerHTML = signinView(); return; }
     if (!S.me.active) { app.innerHTML = notMemberView(); return; }
-    const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView, profile: profileView, whatsnew: whatsNewView, calendar: calendarView, event: eventView, comps: compsView, comp: compView, match: matchView, compnew: compNewView, handicaps: handicapsView }[S.view] || browseView;
+    const v = { browse: browseView, detail: detailView, choose: chooseView, form: formView, mine: mineView, mod: modView, profile: profileView, whatsnew: whatsNewView, calendar: calendarView, event: eventView, home: homeView, comps: compsView, comp: compView, match: matchView, compnew: compNewView, handicaps: handicapsView }[S.view] || browseView;
     const active = document.activeElement && document.activeElement.id;
     const pos = active && document.activeElement.selectionStart;
     app.innerHTML = header() + v() + versionLine() + viewerHTML() + bottomNav();
@@ -1118,6 +1238,15 @@
       case 'nav': nav(b.dataset.h); break;
       case 'calf': S.calFilter = b.dataset.k; render(); break;
       case 'comptab': S.compTab = b.dataset.t; render(); break;
+      case 'volunteer': await compAct(() => db.compVolunteer(id), 'Thank you! The players have been told you\'ll mark.'); break;
+      case 'unmark': await compAct(() => db.compWithdrawMarker(S.matchId), 'Done. The match is listed under Markers needed again.'); break;
+      case 'nomarker': { const f = matchById(S.matchId); if (f) await compAct(() => db.compMarkerNeeded(S.matchId, false), 'Marker request removed'); } break;
+      case 'askmarker': { const f = matchById(S.matchId); if (f) await compAct(() => db.compMarkerNeeded(S.matchId, true), 'Marker requested. Members will see it on Home.'); } break;
+      case 'assignmarker': { const v = (document.getElementById('as-m') || {}).value; if (!v) { toast('Choose a member first.', false, true); break; } await compAct(() => db.compAssignMarker(S.matchId, v), 'Marker assigned. Everyone involved has been emailed.'); } break;
+      case 'bookedit': S.bookEdit = S.matchId; S.errs.book = ''; render(); break;
+      case 'bookeditcancel': S.bookEdit = null; S.errs.book = ''; render(); break;
+      case 'bookcancel': if (await compAct(() => db.compBook(S.matchId, null, null, false), 'Booking cancelled. Everyone in the match has been emailed.')) S.bookEdit = null; break;
+      case 'matchics': { const ev = matchEvents().find((x) => x.matchId === S.matchId); if (ev) addToCalendar(ev); } break;
       case 'compedit': { const c = compById(S.compId); if (c) { S.compEdit = { name: c.name, notes: c.notes, emailsOn: c.emailsOn }; render(); } } break;
       case 'compeditcancel': S.compEdit = null; render(); break;
       case 'askcompdel': S.confirm = { id: S.compId }; render(); break;
@@ -1243,6 +1372,16 @@
     e.preventDefault();
     if (S.busy) return;
     const k = f.dataset.f;
+    if (k === 'book') {
+      const dv = document.getElementById('bk-d').value, tv = document.getElementById('bk-t').value;
+      if (!dv || !tv) { S.errs.book = 'Choose a date and a time.'; render(); return; }
+      const at = new Date(dv + 'T' + tv + ':00');
+      if (isNaN(at)) { S.errs.book = 'That date or time isn\'t valid.'; render(); return; }
+      S.errs.book = '';
+      const rink = document.getElementById('bk-r').value.trim(), need = document.getElementById('bk-m').checked;
+      if (await compAct(() => db.compBook(S.matchId, at, rink, need), 'Booked. Everyone in the match has been emailed.')) { S.bookEdit = null; render(); }
+      return;
+    }
     if (k === 'result') {
       const ra = document.getElementById('rs-a').value.trim(), rb = document.getElementById('rs-b').value.trim();
       if (!/^\d{1,3}$/.test(ra) || !/^\d{1,3}$/.test(rb)) { S.errs.result = 'Enter both scores as whole numbers.'; render(); return; }
@@ -1254,7 +1393,8 @@
     if (k === 'compedit') {
       const nm = document.getElementById('ce-name').value.trim();
       if (nm.length < 2) { toast('Give the competition a name.', false, true); return; }
-      if (await compAct(() => db.compUpdate(S.compId, nm, document.getElementById('ce-notes').value.trim(), document.getElementById('ce-emails').checked), 'Saved')) { S.compEdit = null; render(); }
+      const notes = document.getElementById('ce-notes').value.trim(), emailsOn = document.getElementById('ce-emails').checked;
+      if (await compAct(() => db.compUpdate(S.compId, nm, notes, emailsOn), 'Saved')) { S.compEdit = null; render(); }
       return;
     }
     if (k === 'email') {

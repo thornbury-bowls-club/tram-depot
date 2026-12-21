@@ -80,7 +80,8 @@
     entries: (c.comp_entries || []).map((e) => ({ id: e.id, playerIds: e.player_ids || [], names: e.names || [], handicaps: e.handicaps || [], seed: e.seed })).sort((a, b) => a.seed - b.seed),
     roundList: (c.comp_rounds || []).map((r) => ({ no: r.round_no, name: r.name, playBy: r.play_by || '' })).sort((a, b) => a.no - b.no),
     matches: (c.comp_matches || []).map((m) => ({ id: m.id, round: m.round_no, no: m.match_no, a: m.entry_a, b: m.entry_b, bye: m.bye, winner: m.winner,
-      scoreA: m.score_a, scoreB: m.score_b, walkover: m.walkover, playBy: m.play_by || '', resultBy: m.result_by_name || '', resultAt: m.result_at ? new Date(m.result_at) : null }))
+      scoreA: m.score_a, scoreB: m.score_b, walkover: m.walkover, playBy: m.play_by || '', resultBy: m.result_by_name || '', resultAt: m.result_at ? new Date(m.result_at) : null,
+      bookedAt: m.booked_at ? new Date(m.booked_at) : null, rink: m.rink || '', bookedBy: m.booked_by_name || '', markerNeeded: !!m.marker_needed, markerId: m.marker_id || null, markerName: m.marker_name || '' }))
       .sort((a, b) => a.round - b.round || a.no - b.no)
   });
 
@@ -160,7 +161,7 @@
       const rows = await run(client().from('comps').select(
         'id,name,discipline,handicapped,season,notes,rounds,status,emails_on,winner,runner_up,created_at,' +
         'comp_entries(id,player_ids,names,handicaps,seed),comp_rounds(round_no,name,play_by),' +
-        'comp_matches(id,round_no,match_no,entry_a,entry_b,bye,winner,score_a,score_b,walkover,play_by,result_by_name,result_at)')
+        'comp_matches(id,round_no,match_no,entry_a,entry_b,bye,winner,score_a,score_b,walkover,play_by,result_by_name,result_at,booked_at,rink,booked_by_name,marker_needed,marker_id,marker_name)')
         .order('created_at', { ascending: false }));
       return rows.map(toComp);
     },
@@ -179,6 +180,11 @@
     async compExtend(matchId, date) { await run(client().rpc('comp_extend_match', { p_match: matchId, p_date: date || null })); },
     async compUpdate(compId, name, notes, emailsOn) { await run(client().rpc('comp_update', { p_comp: compId, p_name: name, p_notes: notes, p_emails_on: emailsOn })); },
     async compDelete(compId) { await run(client().rpc('comp_delete', { p_comp: compId })); },
+    async compBook(matchId, at, rink, needMarker) { await run(client().rpc('comp_book_match', { p_match: matchId, p_at: at ? at.toISOString() : null, p_rink: rink || null, p_need_marker: !!needMarker })); },
+    async compMarkerNeeded(matchId, need) { await run(client().rpc('comp_set_marker_needed', { p_match: matchId, p_need: !!need })); },
+    async compVolunteer(matchId) { await run(client().rpc('comp_volunteer_marker', { p_match: matchId })); },
+    async compWithdrawMarker(matchId) { await run(client().rpc('comp_withdraw_marker', { p_match: matchId })); },
+    async compAssignMarker(matchId, memberId) { await run(client().rpc('comp_assign_marker', { p_match: matchId, p_member: memberId })); },
 
     async dbVersion() {
       try {

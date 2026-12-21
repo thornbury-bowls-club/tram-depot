@@ -1,5 +1,5 @@
 -- =====================================================================
--- The Tram Depot  ·  Thornbury Bowls Club Marketplace
+-- The Tram Depot  ·  Thornbury Bowls Club members' hub
 -- Database set-up script for Supabase
 --
 -- How to run: Supabase dashboard → SQL Editor → New query → paste this
@@ -615,7 +615,7 @@ begin
   html := '<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#16203a">'
        || '<div style="background:#0f1f47;color:#ffffff;padding:16px 20px;font-size:20px;font-weight:bold;letter-spacing:1px">THE TRAM DEPOT</div>'
        || '<div style="padding:20px;font-size:16px;line-height:1.5">' || p_body_html || '</div>'
-       || '<div style="padding:0 20px 20px;font-size:13px;color:#5a6379">Thornbury Bowls Club Marketplace · for members only</div></div>';
+       || '<div style="padding:0 20px 20px;font-size:13px;color:#5a6379">Thornbury Bowls Club · for members only</div></div>';
 
   perform net.http_post(
     url     := 'https://api.brevo.com/v3/smtp/email',
@@ -1041,7 +1041,7 @@ begin
     if dur < interval '0' then dur := interval '0'; end if;
 
     descr := public.html_to_text(public.ics_unescape(ev->'DESCRIPTION'->0->>1));
-    continue when descr ~* '(^|\s)#hide\M';
+    continue when descr ~* '(^|\s)#(hide|depot)\M';   -- #depot: copied from the Depot's own bookings
     ekind := lower(substring(descr from '(?i)#(bowls|social|club|comp)\M'));
     descr := btrim(regexp_replace(descr, '(?i)(^|\s)#(bowls|social|club|comp)\M', '\1', 'g'));
 
@@ -1590,6 +1590,231 @@ end $$;
 select cron.schedule('tram-depot-comp-reminders', '15 22 * * *', 'select public.comp_send_reminders()');  -- ~9:15am
 
 -- ---------------------------------------------------------------------
+-- 13d. Match bookings and markers
+--
+-- A player (or convenor) books the day, time and rink they've agreed.
+-- They can ask for a marker; any other member can say "I can mark",
+-- and a convenor can assign or remove one. Booked matches show on
+-- What's on, and (optionally) a Google Apps Script copies them into the
+-- club's Google calendar using comp_bookings_feed below.
+-- ---------------------------------------------------------------------
+alter table public.comp_matches add column if not exists booked_at timestamptz;
+alter table public.comp_matches add column if not exists rink text check (rink is null or length(rink) <= 20);
+alter table public.comp_matches add column if not exists booked_by_name text;
+alter table public.comp_matches add column if not exists marker_needed boolean not null default false;
+alter table public.comp_matches add column if not exists marker_id uuid references public.members (id) on delete set null;
+alter table public.comp_matches add column if not exists marker_name text;
+alter table public.comp_matches add column if not exists marker_reminded_at timestamptz;
+
+insert into public.app_settings (key, value) values ('comp_match_hours', '3') on conflict (key) do nothing;
+
+-- Who may book: a player in the match, or a convenor
+create or replace function public.comp_can_book(p_match uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select public.is_convenor() or exists (
+    select 1 from public.comp_matches m join public.comp_entries e on e.id in (m.entry_a, m.entry_b)
+     where m.id = p_match and public.me() = any (e.player_ids))
+$$;
+
+create or replace function public.comp_when_text(p_at timestamptz, p_rink text)
+returns text language sql stable set search_path = '' as $$
+  select to_char(p_at at time zone 'Australia/Melbourne', 'FMDay FMDD FMMonth, FMHH12:MI') || lower(to_char(p_at at time zone 'Australia/Melbourne', 'am'))
+      || case when nullif(btrim(coalesce(p_rink, '')), '') is not null then ', rink ' || btrim(p_rink) else '' end
+$$;
+
+-- Email both sides (and the marker, if any) about a match
+create or replace function public.comp_email_match(p_match uuid, p_subject text, p_body text, p_include_marker boolean default true, p_skip uuid default null)
+returns void language plpgsql security definer set search_path = '' as $$
+declare mt record; c record; mm record;
+begin
+  select * into mt from public.comp_matches where id = p_match;
+  select * into c from public.comps where id = mt.comp_id;
+  if not c.emails_on then return; end if;
+  for mm in select distinct x.email, x.full_name from public.members x
+             where x.active and x.id is distinct from p_skip
+               and (exists (select 1 from public.comp_entries e where e.id in (mt.entry_a, mt.entry_b) and x.id = any (e.player_ids))
+                    or (p_include_marker and x.id = mt.marker_id)) loop
+    perform public.send_email(mm.email, mm.full_name, p_subject, p_body || public.button_html(public.setting('site_url') || '/#match-' || p_match, 'See the match'));
+  end loop;
+end $$;
+
+-- Book (or change, or clear with p_at = null) the time of a match
+create or replace function public.comp_book_match(p_match uuid, p_at timestamptz, p_rink text, p_need_marker boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+declare mt record; c record; who text; due date; old_marker uuid; txt text;
+begin
+  select * into mt from public.comp_matches where id = p_match for update;
+  if not found then raise exception 'That match no longer exists.'; end if;
+  if not public.comp_can_book(p_match) then raise exception 'Only the players or a convenor can book this match.'; end if;
+  if mt.entry_a is null or mt.entry_b is null or mt.bye then raise exception 'Both sides need to be known before the match can be booked.'; end if;
+  if mt.winner is not null then raise exception 'This match has already been played.'; end if;
+  select * into c from public.comps where id = mt.comp_id;
+  select display_name into who from public.members where id = public.me();
+  if p_at is not null then
+    if p_at < now() - interval '1 hour' then raise exception 'That time has already passed.'; end if;
+    due := coalesce(mt.play_by, (select play_by from public.comp_rounds where comp_id = mt.comp_id and round_no = mt.round_no));
+    if due is not null and (p_at at time zone 'Australia/Melbourne')::date > due and not public.is_convenor() then
+      raise exception 'That''s after the play-by date (%). Choose an earlier day, or ask the convenor for an extension.', to_char(due, 'FMDay FMDD FMMonth');
+    end if;
+  end if;
+  old_marker := mt.marker_id;
+  update public.comp_matches
+     set booked_at = p_at, rink = nullif(btrim(coalesce(p_rink, '')), ''), booked_by_name = case when p_at is null then null else who end,
+         marker_needed = coalesce(p_need_marker, false) and p_at is not null,
+         marker_id = case when coalesce(p_need_marker, false) and p_at is not null then marker_id end,
+         marker_name = case when coalesce(p_need_marker, false) and p_at is not null then marker_name end,
+         marker_reminded_at = case when p_at is distinct from mt.booked_at then null else marker_reminded_at end
+   where id = p_match;
+
+  if p_at is null then
+    txt := '<p>' || public.html_escape(coalesce(who, 'Someone')) || ' cancelled the booking for your ' || lower(public.comp_round_name(mt.round_no, c.rounds))
+        || ' match in <b>' || public.html_escape(c.name) || '</b>: ' || public.html_escape(public.comp_entry_label(mt.entry_a)) || ' v '
+        || public.html_escape(public.comp_entry_label(mt.entry_b)) || '. Agree a new time and book it again.</p>';
+    perform public.comp_email_match(p_match, c.name || ': booking cancelled', txt, true, public.me());
+  elsif p_at is distinct from mt.booked_at or coalesce(p_rink, '') is distinct from coalesce(mt.rink, '') then
+    txt := '<p>' || public.html_escape(coalesce(who, 'Someone')) || ' booked your ' || lower(public.comp_round_name(mt.round_no, c.rounds))
+        || ' match in <b>' || public.html_escape(c.name) || '</b>:</p><p><b>' || public.html_escape(public.comp_entry_label(mt.entry_a)) || ' v '
+        || public.html_escape(public.comp_entry_label(mt.entry_b)) || '</b><br>' || public.html_escape(public.comp_when_text(p_at, p_rink)) || '</p>';
+    perform public.comp_email_match(p_match, c.name || ': match booked for ' || public.comp_when_text(p_at, null), txt, true, public.me());
+  end if;
+  -- a marker who is no longer needed hears about it
+  if old_marker is not null and not (coalesce(p_need_marker, false) and p_at is not null) and c.emails_on then
+    perform public.send_email(m.email, m.full_name, c.name || ': marker no longer needed',
+      '<p>Thanks for offering to mark ' || public.html_escape(public.comp_entry_label(mt.entry_a)) || ' v ' || public.html_escape(public.comp_entry_label(mt.entry_b))
+      || '. The booking has changed and a marker is no longer needed.</p>')
+      from public.members m where m.id = old_marker and m.active;
+  end if;
+end $$;
+
+-- Players or convenor: ask for a marker, or say one isn't needed
+create or replace function public.comp_set_marker_needed(p_match uuid, p_need boolean)
+returns void language plpgsql security definer set search_path = '' as $$
+declare mt record;
+begin
+  select * into mt from public.comp_matches where id = p_match;
+  if not found then raise exception 'That match no longer exists.'; end if;
+  perform public.comp_book_match(p_match, mt.booked_at, mt.rink, p_need);
+end $$;
+
+-- Any member: "I can mark"
+create or replace function public.comp_volunteer_marker(p_match uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare mt record; c record; mid uuid := public.me(); who text;
+begin
+  if mid is null or not public.is_member() then raise exception 'Sign in again to do that.'; end if;
+  select * into mt from public.comp_matches where id = p_match for update;
+  if not found then raise exception 'That match no longer exists.'; end if;
+  if not mt.marker_needed or mt.booked_at is null or mt.winner is not null then raise exception 'This match doesn''t need a marker any more.'; end if;
+  if mt.marker_id is not null then raise exception 'Someone has already offered to mark this match. Thanks anyway!'; end if;
+  if exists (select 1 from public.comp_entries e where e.id in (mt.entry_a, mt.entry_b) and mid = any (e.player_ids)) then
+    raise exception 'You''re playing in this match, so you can''t mark it.';
+  end if;
+  select display_name into who from public.members where id = mid;
+  update public.comp_matches set marker_id = mid, marker_name = who where id = p_match;
+  select * into c from public.comps where id = mt.comp_id;
+  perform public.comp_email_match(p_match, c.name || ': ' || who || ' will mark your match',
+    '<p><b>' || public.html_escape(who) || '</b> will mark your match <b>' || public.html_escape(public.comp_entry_label(mt.entry_a)) || ' v '
+    || public.html_escape(public.comp_entry_label(mt.entry_b)) || '</b> on ' || public.html_escape(public.comp_when_text(mt.booked_at, mt.rink)) || '.</p>', false);
+  if c.emails_on then
+    perform public.send_email(m.email, m.full_name, 'Thanks for marking: ' || public.comp_when_text(mt.booked_at, null),
+      '<p>Thanks for offering to mark <b>' || public.html_escape(public.comp_entry_label(mt.entry_a)) || ' v ' || public.html_escape(public.comp_entry_label(mt.entry_b))
+      || '</b> (' || public.html_escape(c.name) || ', ' || lower(public.comp_round_name(mt.round_no, c.rounds)) || ') on <b>'
+      || public.html_escape(public.comp_when_text(mt.booked_at, mt.rink)) || '</b>. We''ll remind you the day before.</p>'
+      || public.button_html(public.setting('site_url') || '/#match-' || p_match, 'See the match'))
+      from public.members m where m.id = mid;
+  end if;
+end $$;
+
+-- The marker (or a convenor): "I can't mark after all"
+create or replace function public.comp_withdraw_marker(p_match uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare mt record; c record; who text;
+begin
+  select * into mt from public.comp_matches where id = p_match for update;
+  if not found or mt.marker_id is null then return; end if;
+  if mt.marker_id is distinct from public.me() and not public.is_convenor() then raise exception 'Only the marker or a convenor can do that.'; end if;
+  who := mt.marker_name;
+  update public.comp_matches set marker_id = null, marker_name = null, marker_reminded_at = null where id = p_match;
+  select * into c from public.comps where id = mt.comp_id;
+  perform public.comp_email_match(p_match, c.name || ': your match needs a marker again',
+    '<p>' || public.html_escape(coalesce(who, 'Your marker')) || ' can no longer mark <b>' || public.html_escape(public.comp_entry_label(mt.entry_a)) || ' v '
+    || public.html_escape(public.comp_entry_label(mt.entry_b)) || '</b> on ' || public.html_escape(public.comp_when_text(mt.booked_at, mt.rink))
+    || '. It''s listed again under Markers needed in the Depot.</p>', false);
+end $$;
+
+-- Convenors: assign a marker
+create or replace function public.comp_assign_marker(p_match uuid, p_member uuid)
+returns void language plpgsql security definer set search_path = '' as $$
+declare mt record; c record; who text;
+begin
+  if not public.is_convenor() then raise exception 'Only convenors and moderators can assign a marker.'; end if;
+  select * into mt from public.comp_matches where id = p_match for update;
+  if not found or mt.booked_at is null then raise exception 'Book the match before assigning a marker.'; end if;
+  if exists (select 1 from public.comp_entries e where e.id in (mt.entry_a, mt.entry_b) and p_member = any (e.player_ids)) then
+    raise exception 'That member is playing in this match.';
+  end if;
+  select display_name into who from public.members where id = p_member and active;
+  if who is null then raise exception 'Choose an active member.'; end if;
+  update public.comp_matches set marker_needed = true, marker_id = p_member, marker_name = who, marker_reminded_at = null where id = p_match;
+  select * into c from public.comps where id = mt.comp_id;
+  perform public.comp_email_match(p_match, c.name || ': marker for your match',
+    '<p><b>' || public.html_escape(who) || '</b> will mark <b>' || public.html_escape(public.comp_entry_label(mt.entry_a)) || ' v '
+    || public.html_escape(public.comp_entry_label(mt.entry_b)) || '</b> on ' || public.html_escape(public.comp_when_text(mt.booked_at, mt.rink)) || '.</p>', true);
+end $$;
+
+-- Daily: remind markers the day before
+create or replace function public.comp_marker_reminders()
+returns int language plpgsql security definer set search_path = '' as $$
+declare r record; n int := 0;
+begin
+  for r in select m.*, c.name as comp_name, c.emails_on from public.comp_matches m join public.comps c on c.id = m.comp_id
+            where m.marker_id is not null and m.winner is null and m.marker_reminded_at is null and m.booked_at is not null
+              and (m.booked_at at time zone 'Australia/Melbourne')::date = (now() at time zone 'Australia/Melbourne')::date + 1 loop
+    update public.comp_matches set marker_reminded_at = now() where id = r.id;
+    n := n + 1;
+    continue when not r.emails_on;
+    perform public.send_email(mm.email, mm.full_name, 'Tomorrow: you''re marking ' || public.comp_entry_label(r.entry_a) || ' v ' || public.comp_entry_label(r.entry_b),
+      '<p>A reminder that you''re marking <b>' || public.html_escape(public.comp_entry_label(r.entry_a)) || ' v ' || public.html_escape(public.comp_entry_label(r.entry_b))
+      || '</b> (' || public.html_escape(r.comp_name) || ') tomorrow, <b>' || public.html_escape(public.comp_when_text(r.booked_at, r.rink)) || '</b>.</p>'
+      || '<p>Can''t make it? Open the match and tap "I can''t mark any more", so someone else can.</p>'
+      || public.button_html(public.setting('site_url') || '/#match-' || r.id, 'See the match'))
+      from public.members mm where mm.id = r.marker_id and mm.active;
+  end loop;
+  return n;
+end $$;
+
+-- For the Google Apps Script that copies bookings into the club calendar.
+-- Needs the private token saved in Vault as calendar_feed_token (created below).
+create or replace function public.comp_bookings_feed(p_token text)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare tok text; hrs int := coalesce(nullif(public.setting('comp_match_hours'), '')::int, 3);
+begin
+  select decrypted_secret into tok from vault.decrypted_secrets where name = 'calendar_feed_token' limit 1;
+  if tok is null or p_token is null or p_token <> tok then raise exception 'Not allowed'; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object(
+      'id', m.id,
+      'title', c.name || ' ' || public.comp_round_name(m.round_no, c.rounds) || ': ' || public.comp_entry_label(m.entry_a) || ' v ' || public.comp_entry_label(m.entry_b),
+      'start', m.booked_at, 'end', m.booked_at + make_interval(hours => hrs),
+      'location', coalesce('Rink ' || m.rink, ''),
+      'description', 'Club competition match, booked in the Tram Depot. Come and watch!'
+        || case when m.marker_name is not null then E'\nMarker: ' || m.marker_name when m.marker_needed then E'\nMarker needed: offer in the Depot.' else '' end
+        || E'\n' || public.setting('site_url') || '/#match-' || m.id || E'\n#comp #depot',
+      'result', case when m.winner is null then null when m.walkover then 'Walkover' else m.score_a || ' – ' || m.score_b end)
+      order by m.booked_at)
+    from public.comp_matches m join public.comps c on c.id = m.comp_id
+   where m.booked_at is not null and m.booked_at > now() - interval '14 days' and m.booked_at < now() + interval '13 months'), '[]'::jsonb);
+end $$;
+
+do $$ begin
+  if not exists (select 1 from vault.secrets where name = 'calendar_feed_token') then
+    perform vault.create_secret(replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), 'calendar_feed_token',
+      'Private token the Google Apps Script uses to read Depot match bookings');
+  end if;
+end $$;
+
+select cron.schedule('tram-depot-marker-reminders', '20 22 * * *', 'select public.comp_marker_reminders()');  -- ~9:20am
+
+-- ---------------------------------------------------------------------
 -- 14. Function access
 -- ---------------------------------------------------------------------
 revoke execute on all functions in schema public from public, anon, authenticated;
@@ -1611,6 +1836,12 @@ grant execute on function public.comp_set_play_by(uuid, int, date) to authentica
 grant execute on function public.comp_extend_match(uuid, date) to authenticated;
 grant execute on function public.comp_update(uuid, text, text, boolean) to authenticated;
 grant execute on function public.comp_delete(uuid) to authenticated;
+grant execute on function public.comp_book_match(uuid, timestamptz, text, boolean) to authenticated;
+grant execute on function public.comp_set_marker_needed(uuid, boolean) to authenticated;
+grant execute on function public.comp_volunteer_marker(uuid) to authenticated;
+grant execute on function public.comp_withdraw_marker(uuid) to authenticated;
+grant execute on function public.comp_assign_marker(uuid, uuid) to authenticated;
+grant execute on function public.comp_bookings_feed(text) to anon;
 
 grant execute on function public.hook_before_user_created(jsonb) to supabase_auth_admin;
 

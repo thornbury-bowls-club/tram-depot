@@ -47,7 +47,7 @@
     });
     for (let r = 1; r <= rounds; r++) {
       c.roundList.push({ no: r, name: roundName(r, rounds), playBy: (p.play_by || [])[r - 1] || '' });
-      for (let k = 1; k <= np / Math.pow(2, r - 1); k++) c.matches.push({ id: uid(), round: r, no: k, a: null, b: null, bye: false, winner: null, scoreA: null, scoreB: null, walkover: false, playBy: '', resultBy: '', resultAt: null });
+      for (let k = 1; k <= np / Math.pow(2, r - 1); k++) c.matches.push({ id: uid(), round: r, no: k, a: null, b: null, bye: false, winner: null, scoreA: null, scoreB: null, walkover: false, playBy: '', resultBy: '', resultAt: null, bookedAt: null, rink: '', bookedBy: '', markerNeeded: false, markerId: null, markerName: '' });
     }
     p.draw.forEach((pair, i) => {
       const m = c.matches.find((x) => x.round === 1 && x.no === i + 1), a = pair[0], b = pair[1];
@@ -80,7 +80,23 @@
     Object.assign(m, { winner: win, scoreA: sa, scoreB: sb, walkover: !!wo, resultBy: me().short, resultAt: new Date() });
     if (old !== win) advance(c, m);
   }
-  const cloneComp = (c) => JSON.parse(JSON.stringify(c), (k, v) => (k === 'created' || k === 'resultAt') && v ? new Date(v) : v);
+  const cloneComp = (c) => JSON.parse(JSON.stringify(c), (k, v) => (k === 'created' || k === 'resultAt' || k === 'bookedAt') && v ? new Date(v) : v);
+  const findM = (mid) => { for (const c of comps) { const m = c.matches.find((x) => x.id === mid); if (m) return { c, m }; } throw new Error('That match no longer exists.'); };
+  const plays = (c, m, pid) => c.entries.filter((e) => e.id === m.a || e.id === m.b).some((e) => e.playerIds.includes(pid));
+  function compBook(mid, at, rink, need) {
+    const { c, m } = findM(mid);
+    if (!isConv() && !plays(c, m, me().id)) throw new Error('Only the players or a convenor can book this match.');
+    if (!m.a || !m.b || m.bye) throw new Error('Both sides need to be known before the match can be booked.');
+    if (m.winner) throw new Error('This match has already been played.');
+    if (at) {
+      if (at < new Date(Date.now() - 36e5)) throw new Error('That time has already passed.');
+      const due = m.playBy || c.roundList.find((r) => r.no === m.round).playBy;
+      if (due && at.toISOString().slice(0, 10) > due && !isConv()) throw new Error("That's after the play-by date. Choose an earlier day, or ask the convenor for an extension.");
+    }
+    const keep = !!need && !!at;
+    Object.assign(m, { bookedAt: at, rink: rink || '', bookedBy: at ? me().short : '', markerNeeded: keep, markerId: keep ? m.markerId : null, markerName: keep ? m.markerName : '' });
+    window.__mockEmails = (window.__mockEmails || 0) + 1;
+  }
   const blobs = {};
   const L = (o) => { const l = Object.assign({ id: uid(), type: 'sale', price_type: null, price: null, event_at: null, spots: null, position: null, location: null, status: 'active', sold_at: null, created_at: new Date(now() - DAY).toISOString(), photos: [], questions: [] }, o); l.seller_name = byId(l.seller_id).short; listings.push(l); return l; };
   L({ seller_id: 'm-jo', section: 'market', category: 'bowls', title: 'Henselite bowls, size 3', description: 'Set of four, light wear.', price_type: 'amount', price: 120, expires_at: new Date(now() + 20 * DAY).toISOString(),
@@ -107,7 +123,7 @@
     E('triv', 2, 18, 30, 210, 'Trivia night', 'social', 'Clubhouse', 'Teams of up to six, $5 a head. Details at https://thornburybowls.com.au');
     E('wb', 4, 9, 30, 150, 'Working bee', 'club', 'Meet at the shed', '');
     E('close', 10, 0, 0, 0, 'Club closed', 'club', '', 'Back on the greens on the 4th.', 3);
-    E('pen', 0, 13, 0, 240, 'Pennant v Northcote', 'comp', 'Both greens', '');
+    out.push({ id: 'pen', uid: 'pen', start: new Date(now() - 30 * 60e3), end: new Date(now() + 3 * 36e5), allDay: false, title: 'Pennant v Northcote', kind: 'comp', where: 'Both greens', details: '' });   // on right now, so always 'Today'
     E('untag', 20, 10, 0, 60, 'Committee meeting', 'club', 'Clubhouse', '');
     return out.sort((a, b) => a.start - b.start);
   };
@@ -142,6 +158,9 @@
       entries: ids.map((id) => ({ player_ids: [id] })), draw: [[0, null], [1, 2], [3, null], [4, 5]] });
     const c = comps[0]; const qf2 = c.matches.find((m) => m.round === 1 && m.no === 2);
     compResult(qf2.id, 21, 17);
+    const qf4 = c.matches.find((m) => m.round === 1 && m.no === 4);
+    const at = new Date(now() + 2 * DAY); at.setHours(10, 0, 0, 0);
+    compBook(qf4.id, at, '3', true);
     session = saved;
   })();
 
@@ -163,6 +182,11 @@
     async compExtend(mid, d) { await delay(); if (!isConv()) throw new Error('no'); comps.forEach((c) => c.matches.forEach((m) => { if (m.id === mid) m.playBy = d || ''; })); },
     async compUpdate(cid, name, notes, emailsOn) { await delay(); if (!isConv()) throw new Error('no'); Object.assign(comps.find((c) => c.id === cid), { name, notes, emailsOn }); },
     async compDelete(cid) { await delay(); if (!isConv()) throw new Error('no'); comps = comps.filter((c) => c.id !== cid); },
+    async compBook(mid, at, rink, need) { await delay(); compBook(mid, at, rink, need); },
+    async compMarkerNeeded(mid, need) { await delay(); const { m } = findM(mid); compBook(mid, m.bookedAt, m.rink, need); },
+    async compVolunteer(mid) { await delay(); const { c, m } = findM(mid); if (!m.markerNeeded || !m.bookedAt || m.winner) throw new Error("This match doesn't need a marker any more."); if (m.markerId) throw new Error('Someone has already offered to mark this match. Thanks anyway!'); if (plays(c, m, me().id)) throw new Error("You're playing in this match, so you can't mark it."); m.markerId = me().id; m.markerName = me().short; },
+    async compWithdrawMarker(mid) { await delay(); const { m } = findM(mid); if (m.markerId !== me().id && !isConv()) throw new Error('Only the marker or a convenor can do that.'); m.markerId = null; m.markerName = ''; },
+    async compAssignMarker(mid, pid) { await delay(); if (!isConv()) throw new Error('no'); const { c, m } = findM(mid); if (plays(c, m, pid)) throw new Error('That member is playing in this match.'); m.markerNeeded = true; m.markerId = pid; m.markerName = byId(pid).short; },
     async clubEvents() { await delay(); need(); return calEvents().map((e) => Object.assign({}, e)); },
     async calendarInfo() { need(); return Object.assign({ calendar_name: 'TBC Members (TEST)', calendar_status: 'ok', calendar_count: String(calEvents().length), calendar_synced_at: new Date(Date.now() - 12 * 60e3).toISOString() }, window.__mockCal || {}); },
     async calendarSyncNow() { await delay(); if (!isMod()) throw new Error('Only moderators can do that'); window.__mockSynced = (window.__mockSynced || 0) + 1; },
